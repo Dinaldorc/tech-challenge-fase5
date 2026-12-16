@@ -141,3 +141,20 @@ def test_casa_magica_fora_do_alvo():
         }
     )
     assert build_next_year_dataset(silver, "quartzo_next_year").empty
+
+
+def test_tendencia_usa_so_o_ano_anterior():
+    from src.features import add_trend_features
+
+    silver = pd.DataFrame(
+        {
+            config.ID_COL: ["a", "a", "a", "b"],
+            config.YEAR_COL: [2022, 2023, 2024, 2023],
+            "inde": [6.0, 7.0, 6.5, 8.0],
+        }
+    )
+    out = add_trend_features(silver).set_index([config.ID_COL, config.YEAR_COL])
+    assert pd.isna(out.loc[("a", 2022), "inde_delta"])  # sem ano anterior
+    assert out.loc[("a", 2023), "inde_delta"] == 1.0
+    assert out.loc[("a", 2024), "inde_delta"] == -0.5  # nunca usa o ano seguinte
+    assert pd.isna(out.loc[("b", 2023), "inde_delta"])

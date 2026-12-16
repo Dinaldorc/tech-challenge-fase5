@@ -30,7 +30,9 @@ from mlflow.models import infer_signature
 from src import config
 from src.features import feature_columns, temporal_split
 from src.predict import RiscoAcompanhamentoModel
-from src.train import build_models, choose_threshold, evaluate, oof_predictions, quality_gate, segment_report
+from src.train import (
+    build_models, choose_threshold, evaluate, oof_predictions, promotion_decision, segment_report, used_features,
+)
 
 mlflow.set_registry_uri("databricks-uc")
 mlflow.set_experiment(config.EXPERIMENT_NAME)
@@ -73,18 +75,23 @@ with mlflow.start_run(run_name="comparacao_modelos") as parent:
             results[name] = {"run_id": run.info.run_id, "cv": cv_metrics, "threshold": thr}
 
 cv_table = pd.DataFrame({k: v["cv"] for k, v in results.items()}).T.sort_values("pr_auc", ascending=False)
-display(cv_table)
+display(cv_table.reset_index(names="modelo"))
 
 # COMMAND ----------
 
-# MAGIC %md ## Escolha do candidato (pela CV do treino) e avaliação única no teste
+# MAGIC %md
+# MAGIC ## Escolha do candidato (pela CV do treino) e avaliação única no teste
+# MAGIC
+# MAGIC **Regra de promoção v2** (`config.FALLBACK_ORDER`): o candidato é promovido se passar em todos os
+# MAGIC critérios do gate. Se não passar, promove-se o modelo mais simples (`baseline_inde`, depois
+# MAGIC `baseline_defasagem`) que cumpra os critérios absolutos. Se nenhum cumprir, nada é promovido.
 
 # COMMAND ----------
 
 baselines = [n for n in results if n.startswith("baseline")]
 candidates = [n for n in results if n.startswith("cand")]
 best_cand = max(candidates, key=lambda n: results[n]["cv"]["pr_auc"])
-print("Candidato escolhido na CV:", best_cand)
+print("Candidato escolhido na CV do treino:", best_cand)
 
 models = build_models(features)
 test_metrics = {}
@@ -95,38 +102,58 @@ for name in baselines + [best_cand]:
     proba = m.predict_proba(X_te)[:, 1]
     test_metrics[name] = evaluate(y_te, proba, results[name]["threshold"])
 
-display(pd.DataFrame(test_metrics).T)
-best_base = max(baselines, key=lambda n: test_metrics[n]["pr_auc"])
-passed, checks = quality_gate(test_metrics[best_cand], test_metrics[best_base])
-display(pd.DataFrame(checks))
-print("QUALITY GATE:", "APROVADO" if passed else "REPROVADO")
+display(pd.DataFrame(test_metrics).T.reset_index(names="modelo"))
+decision = promotion_decision(test_metrics, best_cand)
+print("Gate do candidato:", "APROVADO" if decision["candidate_passed"] else "REPROVADO",
+      f"(comparado com {decision['best_baseline']})")
+display(pd.DataFrame(decision["checks"]))
+for name, checks in decision["fallback_checks"].items():
+    print(f"Critérios absolutos — {name}:")
+    display(pd.DataFrame(checks))
+print("MODELO PROMOVIDO:", decision["promoted"], "|", decision["rule"])
 
 # COMMAND ----------
 
-# MAGIC %md ## Análise de erros por fase
+# MAGIC %md ## Análise de erros por fase (modelo promovido)
 
 # COMMAND ----------
 
-cand_proba = fitted[best_cand].predict_proba(X_te)[:, 1]
-seg = segment_report(test, y_te, cand_proba, results[best_cand]["threshold"], "fase")
+final_name = decision["promoted"] or best_cand
+final_model = fitted[final_name]
+final_threshold = results[final_name]["threshold"]
+final_proba = final_model.predict_proba(X_te)[:, 1]
+seg = segment_report(test, y_te, final_proba, final_threshold, "fase")
 display(seg)
 
 # COMMAND ----------
 
-# MAGIC %md ## Log do modelo final (pyfunc com validação de entrada) no run do candidato
+# MAGIC %md
+# MAGIC ## Log do modelo final (pyfunc com validação de entrada)
+# MAGIC
+# MAGIC O modelo é logado no run de origem (promovido ou, se nada foi promovido, o candidato, para
+# MAGIC rastreabilidade). Ele só exige as features que de fato usa.
 
 # COMMAND ----------
 
-wrapper = RiscoAcompanhamentoModel(fitted[best_cand], features, results[best_cand]["threshold"])
-example = X_te.head(5)
+final_features = used_features(final_model)
+wrapper = RiscoAcompanhamentoModel(final_model, final_features, final_threshold)
+example = X_te[final_features].head(5)
 signature = infer_signature(example, wrapper.predict(None, example))
+passed = decision["promoted"] is not None
 
-with mlflow.start_run(run_id=results[best_cand]["run_id"]):
-    mlflow.log_metrics({f"test_{k}": v for k, v in test_metrics[best_cand].items()})
+with mlflow.start_run(run_id=results[final_name]["run_id"]):
+    mlflow.log_metrics({f"test_{k}": v for k, v in test_metrics[final_name].items()})
+    best_base = decision["best_baseline"]
     mlflow.log_metrics({f"test_baseline_{k}": v for k, v in test_metrics[best_base].items()})
-    mlflow.log_dict({"passed": passed, "best_baseline": best_base, "checks": checks}, "quality_gate_result.json")
+    mlflow.log_dict({**decision, "passed": passed, "model": final_name, "test_metrics": test_metrics},
+                    "quality_gate_result.json")
     mlflow.log_table(seg, "segment_report_fase.json")
-    mlflow.set_tags({"quality_gate": "passed" if passed else "failed", "git_commit": git_commit})
+    mlflow.set_tags({
+        "quality_gate": "passed" if passed else "failed",
+        "promotion_rule": decision["rule"],
+        "git_commit": git_commit,
+        "target_strategy": config.TARGET_STRATEGY,
+    })
     info = mlflow.pyfunc.log_model(
         artifact_path="model",
         python_model=wrapper,
@@ -136,7 +163,7 @@ with mlflow.start_run(run_id=results[best_cand]["run_id"]):
         pip_requirements=["mlflow", "scikit-learn", "pandas", "numpy"],
     )
 
-handoff = {"run_id": results[best_cand]["run_id"], "model_uri": info.model_uri, "passed": passed,
-           "candidate": best_cand, "features": features}
-print(json.dumps(handoff, indent=2))
+handoff = {"run_id": results[final_name]["run_id"], "model_uri": info.model_uri, "passed": passed,
+           "model": final_name, "rule": decision["rule"], "features": final_features}
+print(json.dumps(handoff, indent=2, ensure_ascii=False))
 # O notebook 03 localiza este run pela tag `quality_gate` no experimento.

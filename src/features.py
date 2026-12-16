@@ -46,7 +46,7 @@ def build_next_year_dataset(silver: pd.DataFrame, strategy: str = config.TARGET_
     if strategy not in TARGET_STRATEGIES:
         raise ValueError(f"strategy deve ser uma de {TARGET_STRATEGIES}")
 
-    cur = silver.copy()
+    cur = add_trend_features(silver)
     nxt = silver.copy()
     nxt[config.YEAR_COL] = nxt[config.YEAR_COL] - 1  # alinha t+1 com t
     merged = cur.merge(nxt, on=[config.ID_COL, config.YEAR_COL], suffixes=("", "_next"), how="inner")
@@ -69,8 +69,23 @@ def build_next_year_dataset(silver: pd.DataFrame, strategy: str = config.TARGET_
     return out
 
 
-def feature_columns(df: pd.DataFrame) -> list[str]:
-    return [c for c in config.NUMERIC_FEATURES if c in df.columns and c not in config.EXCLUDED_FROM_FEATURES]
+def add_trend_features(silver: pd.DataFrame) -> pd.DataFrame:
+    """Acrescenta <col>_delta = valor em t - valor em t-1 (mesmo estudante).
+
+    Usa só o passado do próprio estudante, logo está disponível no momento da previsão.
+    """
+    cols = [c for c in config.TREND_SOURCE_COLS if c in silver.columns]
+    prev = silver[[config.ID_COL, config.YEAR_COL] + cols].copy()
+    prev[config.YEAR_COL] = prev[config.YEAR_COL] + 1  # o ano t-1 alinhado ao ano t
+    out = silver.merge(prev, on=[config.ID_COL, config.YEAR_COL], how="left", suffixes=("", "_prev"))
+    for c in cols:
+        out[f"{c}_delta"] = out[c] - out[f"{c}_prev"]
+    return out.drop(columns=[f"{c}_prev" for c in cols])
+
+
+def feature_columns(df: pd.DataFrame, include_trend: bool = True) -> list[str]:
+    cols = config.NUMERIC_FEATURES + (config.TREND_FEATURES if include_trend else [])
+    return [c for c in cols if c in df.columns and c not in config.EXCLUDED_FROM_FEATURES]
 
 
 def make_preprocessor(features: list[str]) -> ColumnTransformer:

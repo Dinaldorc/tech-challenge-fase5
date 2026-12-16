@@ -70,6 +70,11 @@ FASE_SCALE_MAP = {
 INDICATOR_COLS = ["inde", "iaa", "ieg", "ips", "ipp", "ida", "ipv", "ian"]
 NUMERIC_FEATURES = INDICATOR_COLS + ["fase", "idade", "anos_pm", "defasagem"]
 
+# Tendência: variação do indicador entre t-1 e t (<col>_delta). Também conhecida no momento
+# da previsão. Nula quando o estudante não estava na base em t-1 (o imputador marca isso).
+TREND_SOURCE_COLS = ["inde", "ida", "ieg", "iaa", "ips", "ipp", "ipv"]
+TREND_FEATURES = [f"{c}_delta" for c in TREND_SOURCE_COLS]
+
 # Colunas que NUNCA entram como feature (identificadores, sensíveis ou derivadas do alvo)
 EXCLUDED_FROM_FEATURES = [
     "nome", "ra", ID_COL, "genero", "instituicao_ensino", "turma",
@@ -84,6 +89,7 @@ FEATURE_RANGES = {
     "idade": (5, 30),
     "anos_pm": (0, 15),
     "defasagem": (-9, 9),
+    **{c: (-10.0, 10.0) for c in TREND_FEATURES},
 }
 
 # ---------------------------------------------------------------------------
@@ -101,3 +107,12 @@ QUALITY_GATE = {
     "max_brier": 0.25,
 }
 TARGET_RECALL_FOR_THRESHOLD = 0.70  # limiar escolhido na validação cruzada do treino
+
+# Regra de promoção v2 (adicionada após a 1ª execução local, antes da execução oficial no
+# Databricks; registrada no model card):
+#   1. O candidato escolhido na CV do treino é promovido se passar em TODOS os critérios acima.
+#   2. Se não passar, promove-se o primeiro modelo desta lista (do mais simples ao mais
+#      complexo) que cumpra os critérios absolutos (recall, precisão, Brier) e supere o
+#      baseline_prior (que só repete a prevalência) pela margem mínima de PR-AUC.
+#   3. Se nenhum cumprir, nada é promovido e o @champion anterior permanece.
+FALLBACK_ORDER = ["baseline_inde", "baseline_defasagem"]

@@ -47,7 +47,10 @@ run_id = runs.iloc[0]["run_id"]
 gate = mlflow.artifacts.load_dict(f"runs:/{run_id}/quality_gate_result.json")
 print("run_id:", run_id)
 display(pd.DataFrame(gate["checks"]))
-print("Gate:", "APROVADO" if gate["passed"] else "REPROVADO")
+for name, checks in gate.get("fallback_checks", {}).items():
+    print(f"Critérios absolutos — {name}:")
+    display(pd.DataFrame(checks))
+print("Modelo:", gate.get("model"), "| Promovido:", "SIM" if gate["passed"] else "NÃO", "|", gate.get("rule"))
 
 # COMMAND ----------
 
@@ -58,6 +61,8 @@ print("Gate:", "APROVADO" if gate["passed"] else "REPROVADO")
 mv = mlflow.register_model(f"runs:/{run_id}/model", config.MODEL_NAME)
 client.set_model_version_tag(config.MODEL_NAME, mv.version, "quality_gate", "passed" if gate["passed"] else "failed")
 client.set_model_version_tag(config.MODEL_NAME, mv.version, "source_run_id", run_id)
+client.set_model_version_tag(config.MODEL_NAME, mv.version, "model", str(gate.get("model")))
+client.set_model_version_tag(config.MODEL_NAME, mv.version, "promotion_rule", str(gate.get("rule")))
 
 if gate["passed"]:
     client.set_registered_model_alias(config.MODEL_NAME, config.CHAMPION_ALIAS, mv.version)

@@ -108,3 +108,42 @@ def test_quality_gate():
     bad = {**good, "pr_auc": 0.41}
     assert quality_gate(good, base)[0]
     assert not quality_gate(bad, base)[0]
+
+
+def _m(pr_auc, recall=0.7, precision=0.4, brier=0.15):
+    return {"pr_auc": pr_auc, "recall": recall, "precision": precision, "brier": brier}
+
+
+def test_promocao_candidato_aprovado():
+    from src.train import promotion_decision
+
+    tm = {"baseline_prior": _m(0.13), "baseline_inde": _m(0.50), "baseline_defasagem": _m(0.20),
+          "cand_x": _m(0.60)}
+    d = promotion_decision(tm, "cand_x")
+    assert d["promoted"] == "cand_x" and d["candidate_passed"]
+
+
+def test_promocao_fallback_para_modelo_mais_simples():
+    from src.train import promotion_decision
+
+    tm = {"baseline_prior": _m(0.13), "baseline_inde": _m(0.55), "baseline_defasagem": _m(0.20),
+          "cand_x": _m(0.556)}
+    d = promotion_decision(tm, "cand_x")
+    assert not d["candidate_passed"]
+    assert d["promoted"] == "baseline_inde" and "fallback" in d["rule"]
+
+
+def test_promocao_nada_quando_ninguem_cumpre():
+    from src.train import promotion_decision
+
+    ruim = dict(recall=0.3)
+    tm = {"baseline_prior": _m(0.13), "baseline_inde": _m(0.55, **ruim),
+          "baseline_defasagem": _m(0.20, **ruim), "cand_x": _m(0.556, **ruim)}
+    assert promotion_decision(tm, "cand_x")["promoted"] is None
+
+
+def test_features_conhecidas_nao_usadas_sao_ignoradas():
+    # modelo que só usa INDE recebe o registro completo da aplicação
+    assert validate_record({"inde": 6.5, "ieg": 8.0, "defasagem": -1}, ["inde"]) == []
+    # mas campos fora do esquema continuam recusados
+    assert any("não esperados" in e for e in validate_record({"inde": 6.5, "ra": "RA-1"}, ["inde"]))

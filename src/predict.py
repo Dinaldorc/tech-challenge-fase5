@@ -18,14 +18,21 @@ AVISO = (
 )
 
 
+KNOWN_FEATURES = config.NUMERIC_FEATURES + config.TREND_FEATURES
+
+
 class InputValidationError(ValueError):
     pass
 
 
 def validate_record(record: dict, features: list[str]) -> list[str]:
-    """Retorna lista de erros (vazia = registro válido). Nulos são permitidos (imputados)."""
+    """Retorna lista de erros (vazia = registro válido). Nulos são permitidos (imputados).
+
+    Features conhecidas da base que este modelo não usa são aceitas e ignoradas (a aplicação
+    pode mandar o registro completo); campos fora do esquema, como nome ou RA, são recusados.
+    """
     errors = []
-    unknown = set(record) - set(features)
+    unknown = set(record) - set(features) - set(KNOWN_FEATURES)
     if unknown:
         errors.append(f"campos não esperados: {sorted(unknown)}")
     if all(record.get(f) is None for f in features):
