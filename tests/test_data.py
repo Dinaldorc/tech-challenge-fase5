@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src import config  # noqa: E402
 from src.data import (  # noqa: E402
+    build_bronze,
     build_silver,
     column_year,
     normalize_pedra,
@@ -75,6 +76,20 @@ def _sheets():
         [5.0, 5.0], [11, 15],
     )
     return {"PEDE2024": s2024, "PEDE2025": s2025}
+
+
+def test_bronze_nomes_validos_para_delta():
+    sheets = {
+        "PEDE2022": pd.DataFrame({"Fase ideal": ["Fase 1"], "Ano ingresso": [2020], "Nº Av": [2]}),
+        "PEDE2023": pd.DataFrame({"Fase Ideal": ["Fase 2"], "Destaque IPV": ["x"], "Destaque IPV.1": ["y"]}),
+    }
+    bronze = build_bronze(sheets)
+    lower = [c.lower() for c in bronze.columns]
+    assert len(set(lower)) == len(lower)  # Delta não diferencia maiúsculas
+    assert all(c.replace("_", "").isalnum() for c in bronze.columns)
+    assert bronze["fase_ideal"].tolist() == ["Fase 1", "Fase 2"]
+    # valores em texto; ausências como None (null no Spark), nunca NaN ou "nan"
+    assert bronze["ano_ingresso"].iloc[0] == "2020" and bronze["ano_ingresso"].iloc[1] is None
 
 
 def test_vinculo_ano_com_ra_renumerado():

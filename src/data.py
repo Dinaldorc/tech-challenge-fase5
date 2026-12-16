@@ -262,6 +262,34 @@ def load_raw_excel(path: str) -> dict[str, pd.DataFrame]:
     return pd.read_excel(path, sheet_name=None)
 
 
+def bronze_column_name(name: str) -> str:
+    """Nome técnico aceito pelo Delta, preservando o sufixo de ano: 'Fase Ideal' -> 'fase_ideal',
+    'INDE 22' -> 'inde_22', 'Nº Av' -> 'n_av'."""
+    s = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().strip().lower()
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_") or "coluna"
+
+
+def build_bronze(sheets: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Empilha as abas como texto, sem transformar valores, com nomes de coluna padronizados.
+
+    O Delta não diferencia maiúsculas ('Fase ideal' x 'Fase Ideal') e não aceita espaços nos
+    nomes; colunas que colidem dentro da mesma aba recebem sufixo (_2, _3...).
+    """
+    frames = []
+    for name, df in sheets.items():
+        cols, seen = [], {}
+        for c in df.columns:
+            base = bronze_column_name(c)
+            seen[base] = seen.get(base, 0) + 1
+            cols.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
+        out = df.copy()
+        out.columns = cols
+        frames.append(out.map(lambda v: None if pd.isna(v) else str(v)).assign(_sheet=name))
+    bronze = pd.concat(frames, ignore_index=True).astype(object)
+    # colunas ausentes em alguma aba viram NaN no concat; o Spark precisa de None (null)
+    return bronze.where(bronze.notna(), None)
+
+
 def year_from_sheet(sheet_name: str) -> int | None:
     m = re.search(r"(20\d{2})", sheet_name)
     return int(m.group(1)) if m else None

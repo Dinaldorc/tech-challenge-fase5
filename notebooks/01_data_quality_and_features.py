@@ -33,8 +33,8 @@ if repo_root not in sys.path:
 import pandas as pd
 
 from src import config
-from src.data import assert_quality, build_silver, duplicate_check, load_raw_excel, quality_report
-from src.features import build_next_year_dataset
+from src.data import assert_quality, build_bronze, build_silver, duplicate_check, load_raw_excel, quality_report
+from src.features import TARGET_STRATEGIES, build_next_year_dataset
 
 # COMMAND ----------
 
@@ -57,9 +57,9 @@ sheets = load_raw_excel(raw_path)
 for name, df in sheets.items():
     print(name, df.shape)
 
-bronze = pd.concat(
-    [df.astype(str).assign(_sheet=name) for name, df in sheets.items()], ignore_index=True
-)
+# Valores mantidos como texto, sem transformação; só os nomes de coluna são padronizados
+# (o Delta não aceita espaços e não diferencia 'Fase ideal' de 'Fase Ideal')
+bronze = build_bronze(sheets)
 spark.createDataFrame(bronze).write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(config.TABLE_BRONZE)
 
 # COMMAND ----------
@@ -69,7 +69,9 @@ spark.createDataFrame(bronze).write.mode("overwrite").option("overwriteSchema", 
 # COMMAND ----------
 
 silver = build_silver(sheets)
-print(silver.shape)
+print(silver.shape, "| estudantes distintos:", silver[config.ID_COL].nunique())
+# Em 2025 o RA foi renumerado: estudantes vinculados a 2024 por data de nascimento + gênero + ingresso
+display(pd.DataFrame(silver.attrs["linkage"]))
 display(silver.head(10))
 
 # COMMAND ----------
@@ -91,7 +93,10 @@ spark.createDataFrame(rep.astype({"fora_da_faixa": "float"})).write.mode("overwr
 # COMMAND ----------
 
 # Distribuição dos indicadores por ano
-display(silver.groupby(config.YEAR_COL)[config.INDICATOR_COLS].describe().T)
+desc = silver.groupby(config.YEAR_COL)[config.INDICATOR_COLS].describe().T
+desc.index = [f"{col}_{stat}" for col, stat in desc.index]
+desc.columns = [str(c) for c in desc.columns]
+display(desc.reset_index(names="indicador_estatistica"))
 
 # COMMAND ----------
 
@@ -107,9 +112,12 @@ spark.createDataFrame(silver).write.mode("overwrite").option("overwriteSchema", 
 
 # COMMAND ----------
 
-for strategy in ("defasagem_next_year", "not_pv_next_year", "inde_drop_next_year"):
+for strategy in TARGET_STRATEGIES:
     try:
         ds = build_next_year_dataset(silver, strategy)
+        if ds.empty:
+            print(f"{strategy:24s} sem rótulo observável nos anos disponíveis")
+            continue
         print(f"{strategy:24s} n={len(ds):5d}  prevalência={ds[config.TARGET_COL].mean():.3f}  "
               f"por ano={ds.groupby(config.YEAR_COL)[config.TARGET_COL].mean().round(3).to_dict()}")
     except KeyError as e:
