@@ -23,3 +23,6 @@ mlruns/
 # IDE
 .vscode/
 .idea/
+
+# Anotações internas (reunião com a ONG) — não versionar
+docs/*.docx

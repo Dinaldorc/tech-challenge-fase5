@@ -38,6 +38,14 @@ def build_models(features: list[str]) -> dict[str, Pipeline]:
                 ("clf", LogisticRegression(class_weight="balanced", max_iter=1000)),
             ]
         ),
+        # Baseline 3: persistência — a defasagem do ano t prevê a de t+1. É o baseline
+        # mais difícil de bater, porque a defasagem muda pouco de um ano para o outro.
+        "baseline_defasagem": Pipeline(
+            [
+                ("prep", make_preprocessor(["defasagem"])),
+                ("clf", LogisticRegression(class_weight="balanced", max_iter=1000)),
+            ]
+        ),
         "cand_logreg": Pipeline(
             [
                 ("prep", make_preprocessor(features)),

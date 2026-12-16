@@ -13,7 +13,7 @@ SCHEMA = "passos_magicos"
 VOLUME = "raw"
 
 VOLUME_PATH = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}"
-RAW_FILE_NAME = "base_pede.xlsx"  # ajustar ao nome real do arquivo enviado ao Volume
+RAW_FILE_NAME = "BASE DE DADOS PEDE - DATATHON.xlsx"  # abas PEDE2022..PEDE2025
 
 TABLE_BRONZE = f"{CATALOG}.{SCHEMA}.bronze_pede"
 TABLE_SILVER = f"{CATALOG}.{SCHEMA}.silver_pede"
@@ -39,15 +39,33 @@ RANDOM_STATE = 42
 # calculados). O alvo é observado no ano t+1. Assim nenhuma feature depende de
 # informação posterior ao momento da previsão.
 #
-# Alvo padrão (hipótese a validar no notebook 01): o estudante NÃO atinge o ponto
-# de virada no ano t+1 E/OU apresenta defasagem. Ver features.build_target().
-# A definição final deve ser confirmada após a EDA e documentada no model_card.
+# Alvo: o estudante está na Pedra Quartzo (faixa mais baixa do INDE, classificação
+# oficial da Passos Mágicos; INDE < 6,0 em 2022-2025) no ano t+1.
+# Por que não "defasagem em t+1": a regra da fase ideal mudou em 2024 (idade -> série) e
+# a escala de fases mudou em 2025, então o rótulo não é comparável entre anos e o
+# modelo reprovou no quality gate. A Casa Mágica (Fase 11, 2025) usa outra fórmula de
+# INDE e fica fora do alvo. Ver docs/model_card.md.
 TARGET_COL = "target"
-TARGET_STRATEGY = "defasagem_next_year"  # opções em features.TARGET_STRATEGIES
+TARGET_STRATEGY = "quartzo_next_year"  # opções em features.TARGET_STRATEGIES
 
 # Colunas canônicas da camada silver (formato longo: 1 linha por estudante-ano)
 ID_COL = "student_id"  # hash do RA: usado só para juntar anos e agrupar validação
 YEAR_COL = "ano"
+
+# Anos em que a numeração do RA recomeçou (na base PEDE, a aba 2025 volta a "RA-1").
+# Nesses anos o estudante é vinculado ao ano anterior por data de nascimento + gênero +
+# ano de ingresso (ver data.link_reset_year); sem isso os pares t -> t+1 seriam espúrios.
+RA_RESET_YEARS = (2025,)
+
+# Em 2025 a numeração das fases mudou: até 2024 algumas fases cobriam dois anos escolares
+# (Fase 2 = 5º e 6º ano); a partir de 2025 cada fase é um ano escolar (Fase 3 = 5º, Fase 4 = 6º...).
+# Para que fase e defasagem sejam comparáveis entre anos, a fase (e a fase ideal) de 2025 é
+# convertida para a escala antiga e a defasagem é recalculada como fase - fase_ideal.
+# Fase 11 = "Casa Mágica" (programa, não série escolar): sem equivalente -> defasagem nula.
+# Os valores originais ficam em fase_original / defasagem_original.
+FASE_SCALE_MAP = {
+    2025: {0: 0, 1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3, 7: 4, 8: 5, 9: 6, 10: 7},
+}
 
 INDICATOR_COLS = ["inde", "iaa", "ieg", "ips", "ipp", "ida", "ipv", "ian"]
 NUMERIC_FEATURES = INDICATOR_COLS + ["fase", "idade", "anos_pm", "defasagem"]

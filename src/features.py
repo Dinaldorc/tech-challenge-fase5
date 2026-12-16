@@ -26,7 +26,15 @@ def _target_inde_drop(nxt: pd.DataFrame, cur_inde: pd.Series) -> pd.Series:
     return (nxt["inde"] < cur_inde).astype("Int64").where(nxt["inde"].notna() & cur_inde.notna())
 
 
-TARGET_STRATEGIES = ("defasagem_next_year", "not_pv_next_year", "inde_drop_next_year")
+def _target_quartzo(nxt: pd.DataFrame) -> pd.Series:
+    # Casa Mágica tem INDE calculado com outra fórmula (sem IAN, com ITP/OE): fora do alvo
+    valid = nxt["pedra"].notna()
+    if "casa_magica" in nxt.columns:
+        valid &= ~nxt["casa_magica"].fillna(False).astype(bool)
+    return (nxt["pedra"] == "quartzo").astype("Int64").where(valid)
+
+
+TARGET_STRATEGIES = ("quartzo_next_year", "defasagem_next_year", "not_pv_next_year", "inde_drop_next_year")
 
 
 def build_next_year_dataset(silver: pd.DataFrame, strategy: str = config.TARGET_STRATEGY) -> pd.DataFrame:
@@ -46,7 +54,9 @@ def build_next_year_dataset(silver: pd.DataFrame, strategy: str = config.TARGET_
     nxt_view = merged[[c for c in merged.columns if c.endswith("_next")]]
     nxt_view.columns = [c[: -len("_next")] for c in nxt_view.columns]
 
-    if strategy == "defasagem_next_year":
+    if strategy == "quartzo_next_year":
+        merged[config.TARGET_COL] = _target_quartzo(nxt_view)
+    elif strategy == "defasagem_next_year":
         merged[config.TARGET_COL] = _target_defasagem(nxt_view)
     elif strategy == "not_pv_next_year":
         merged[config.TARGET_COL] = _target_not_pv(nxt_view)
