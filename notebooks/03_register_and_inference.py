@@ -58,7 +58,9 @@ print("Modelo:", gate.get("model"), "| Promovido:", "SIM" if gate["passed"] else
 
 # COMMAND ----------
 
-mv = mlflow.register_model(f"runs:/{run_id}/model", config.MODEL_NAME)
+# MLflow 3: o modelo tem identificador próprio (models:/m-...), gravado pelo notebook 02
+model_uri = gate.get("model_uri") or f"runs:/{run_id}/model"
+mv = mlflow.register_model(model_uri, config.MODEL_NAME)
 client.set_model_version_tag(config.MODEL_NAME, mv.version, "quality_gate", "passed" if gate["passed"] else "failed")
 client.set_model_version_tag(config.MODEL_NAME, mv.version, "source_run_id", run_id)
 client.set_model_version_tag(config.MODEL_NAME, mv.version, "model", str(gate.get("model")))
@@ -109,7 +111,11 @@ features = mlflow.models.get_model_info(f"models:/{config.MODEL_NAME}@{config.CH
     .signature.inputs.input_names()
 _, test = temporal_split(gold)
 
-valid_rows = test[features].head(3).astype(float)
+# Exemplos reais do teste (só as features, sem identificador): um com INDE baixo, para a demonstração
+# mostrar um caso sinalizado, e dois com INDE mais alto
+low = test[test["inde"] < 6.0].head(1)
+high = test[test["inde"] >= 6.0].head(2)
+valid_rows = pd.concat([low, high])[features].astype(float).reset_index(drop=True)
 invalid_rows = pd.DataFrame([{**valid_rows.iloc[0].to_dict(), "inde": 42.0}])  # fora da faixa [0, 10]
 payload = pd.concat([valid_rows, invalid_rows], ignore_index=True)
 display(payload)
@@ -137,7 +143,10 @@ log = pd.concat([payload, result], axis=1)
 log["model_version"] = str(champion.version)
 log["canal"] = "endpoint" if SERVING_OK else "pyfunc_fallback"
 log["ts"] = datetime.now(timezone.utc).isoformat()
-spark.createDataFrame(log.astype({"sinal_apoio": "string", "faixa": "string"})) \
+# texto como object com None (null no Spark); evita o tipo "string" do pandas, que o Spark pode recusar
+for col in ["status", "erros", "sinal_apoio", "faixa", "aviso"]:
+    log[col] = log[col].map(lambda v: None if v is None or (isinstance(v, float) and pd.isna(v)) else str(v))
+spark.createDataFrame(log) \
     .write.mode("append").option("mergeSchema", "true").saveAsTable(config.TABLE_INFERENCE_LOG)
 
 train, test = temporal_split(gold)

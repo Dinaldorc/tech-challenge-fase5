@@ -145,8 +145,6 @@ with mlflow.start_run(run_id=results[final_name]["run_id"]):
     mlflow.log_metrics({f"test_{k}": v for k, v in test_metrics[final_name].items()})
     best_base = decision["best_baseline"]
     mlflow.log_metrics({f"test_baseline_{k}": v for k, v in test_metrics[best_base].items()})
-    mlflow.log_dict({**decision, "passed": passed, "model": final_name, "test_metrics": test_metrics},
-                    "quality_gate_result.json")
     mlflow.log_table(seg, "segment_report_fase.json")
     mlflow.set_tags({
         "quality_gate": "passed" if passed else "failed",
@@ -155,13 +153,16 @@ with mlflow.start_run(run_id=results[final_name]["run_id"]):
         "target_strategy": config.TARGET_STRATEGY,
     })
     info = mlflow.pyfunc.log_model(
-        artifact_path="model",
+        name="model",
         python_model=wrapper,
         signature=signature,
         input_example=example,
         code_paths=[os.path.join(repo_root, "src")],
         pip_requirements=["mlflow", "scikit-learn", "pandas", "numpy"],
     )
+    # gravado depois do log_model para levar o identificador do modelo (models:/m-...) ao notebook 03
+    mlflow.log_dict({**decision, "passed": passed, "model": final_name, "model_uri": info.model_uri,
+                     "test_metrics": test_metrics}, "quality_gate_result.json")
 
 handoff = {"run_id": results[final_name]["run_id"], "model_uri": info.model_uri, "passed": passed,
            "model": final_name, "rule": decision["rule"], "features": final_features}
