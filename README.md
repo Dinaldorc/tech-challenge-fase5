@@ -11,7 +11,7 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 ```
 notebooks/
   01_data_quality_and_features.py   bronze → silver → gold, verificações de qualidade
-  02_train_and_evaluate.py          baselines + candidatos, MLflow, quality gate
+  02_train_and_evaluate.py          baselines + candidatos, MLflow, quality gate; complemento multiclasse
   03_register_and_inference.py      registro UC, @champion, Model Serving, inferência, drift
 src/
   config.py      nomes de tabelas/modelo, alvo, features, critérios do quality gate
@@ -20,6 +20,7 @@ src/
   train.py       modelos, CV agrupada, limiar, métricas, quality gate
   predict.py     validação de entrada + wrapper pyfunc servido
   monitoring.py  PSI / drift
+  multiclass.py  análise complementar: pedra em t+1 (não registrada nem servida)
 scripts/client_rest.py   cliente REST do endpoint
 tests/                   pytest (validação de entrada, alvo sem vazamento, gate)
 docs/                    architecture.md, model_card.md, monitoring_plan.md

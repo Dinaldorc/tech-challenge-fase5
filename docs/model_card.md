@@ -51,6 +51,57 @@ investigação da equipe pedagógica. Não substitui avaliação humana.
 - Entrada: features numéricas (nulos permitidos; faixas em `config.FEATURE_RANGES`)
 - Saída: `status`, `erros`, `probabilidade`, `sinal_apoio`, `faixa`, `limiar`, `aviso`
 
+## Análise de erros: quem permanece e quem cai para Quartzo
+Só avaliação (não muda o gate nem o modelo promovido). Execução local, a confirmar na Databricks.
+
+No teste (679 estudantes, origem 2024), 90 estão em Quartzo em t+1: **27 permanecem** (já estavam em
+Quartzo) e **63 caem** (40 da Ágata, 20 da Ametista, 3 do Topázio). Ou seja, 70% dos casos são quedas,
+justamente os estudantes que hoje ainda não aparecem como prioridade.
+
+| Modelo | Recall permanência | Recall queda | Queda da Ágata | Queda da Ametista | Sinalizados | Acertos a cada 100 sinalizados |
+|---|---|---|---|---|---|---|
+| baseline_inde (promovido) | 27/27 | 39/63 (62%) | 39/40 | **0/20** | 161 (24%) | 41 |
+| cand_logreg_tend | 27/27 | 49/63 (78%) | 36/40 | 13/20 | 255 (38%) | 30 |
+
+IC de 95% (bootstrap, baseline_inde): PR-AUC 0,554 [0,447; 0,658]; recall da queda 0,62 [0,50; 0,73].
+Diferença de PR-AUC candidato − baseline_inde: −0,055 [−0,124; +0,003].
+
+Leitura:
+- O modelo promovido reconhece todos os estudantes que **permanecem** em Quartzo e quase todos que caem
+  **da Ágata**: são os que já estão perto do corte de INDE 6,0.
+- Ele **não vê** quem cai da Ametista (0 de 20). São quedas bruscas, de mais de uma faixa, que o INDE do
+  ano t sozinho não antecipa.
+- O candidato com tendência pega 13 dessas 20 quedas, mas sinaliza 94 estudantes a mais e é menos preciso.
+  No agregado, ele não supera o baseline, e o gate manteve o modelo mais simples, como foi definido antes do treino.
+- Próximo passo (não aplicado, para não ajustar o modelo olhando o teste): validar em um novo ciclo um sinal
+  específico para a queda brusca, por exemplo com as features de tendência.
+
+## Análise complementar: pedra em t+1 (multiclasse)
+Sugerida pela equipe para descrever a trajetória completa, não só a queda para Quartzo. **Não é o alvo
+oficial**: não passa pelo quality gate, não é registrada nem servida (`src/multiclass.py`, seção final do
+notebook 02, run `complemento_pedra_multiclasse`).
+
+- Mesmos pares t → t+1, features e divisão temporal do alvo oficial; Casa Mágica em t+1 fora.
+- Classes ordenadas (Quartzo < Ágata < Ametista < Topázio); métrica principal: kappa quadrático (QWK).
+- Baselines: repetir a pedra atual; logística só com o INDE. Candidatos: logística multinomial,
+  ordinal (Frank & Hall) e gradient boosting, escolhidos pela CV agrupada do treino.
+
+Transição observada (1.941 pares de 2022→2025; 1.927 com pedra conhecida em t): só **~51%** dos estudantes ficam na mesma pedra e **~94%**
+mudam no máximo uma faixa. Dos 216 que estão em Quartzo em t+1, 152 vieram de outra pedra.
+
+Execução local (a confirmar na Databricks), teste = origem 2024:
+
+| Modelo | QWK | Acurácia | F1 macro | Recall Quartzo | Acerto de quem muda |
+|---|---|---|---|---|---|
+| baseline_repete | 0,637 | 0,511 | 0,477 | 0,300 | 0,000 |
+| baseline_inde | 0,605 | 0,490 | 0,419 | 0,111 | 0,039 |
+| cand_ordinal (melhor na CV: QWK 0,625) | 0,625 | 0,510 | 0,468 | 0,422 | 0,226 |
+
+Leitura: no agregado, o modelo **não supera** a regra "repete a pedra atual" (QWK 0,625 contra 0,637). Ele
+acerta 23% de quem muda de pedra e encontra mais estudantes que vão para Quartzo (recall 0,42 contra
+0,30), mas erra parte de quem fica. A pedra seguinte é difícil de prever com os indicadores do ano
+anterior, o que reforça manter o alvo oficial binário, focado no sinal de apoio.
+
 ## Uso responsável e limitações
 - Correlação ≠ causalidade; o modelo não explica por que um estudante tem risco.
 - Saída sempre acompanhada de aviso; nunca usar isoladamente para decidir sobre um estudante.

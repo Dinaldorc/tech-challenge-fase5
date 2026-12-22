@@ -78,8 +78,13 @@ TREND_FEATURES = [f"{c}_delta" for c in TREND_SOURCE_COLS]
 # Colunas que NUNCA entram como feature (identificadores, sensíveis ou derivadas do alvo)
 EXCLUDED_FROM_FEATURES = [
     "nome", "ra", ID_COL, "genero", "instituicao_ensino", "turma",
-    "avaliador", "rec_psicologia", "indicado",
+    "avaliador", "rec_psicologia", "indicado", "pedra",
 ]
+
+# Colunas do ano t mantidas na gold só para análise de erros (não entram no modelo).
+# "pedra" separa quem já está em Quartzo (permanência) de quem cai para Quartzo (queda).
+AUX_COLS = ["pedra"]
+QUARTZO = "quartzo"
 
 # Faixas plausíveis para validação de dados e de entrada do modelo
 INDICATOR_RANGE = (0.0, 10.0)

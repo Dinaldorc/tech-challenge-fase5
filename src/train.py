@@ -206,3 +206,143 @@ def segment_report(df: pd.DataFrame, y_true, proba, threshold: float, segment_co
         m = evaluate(g["y"].values, g["p"].values, threshold)
         rows.append({segment_col: seg, "n": len(g), **m})
     return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Análise por trajetória, incerteza e resumo operacional
+# (só avaliação/relato: não alteram o quality gate nem a escolha do modelo)
+# ---------------------------------------------------------------------------
+TRAJECTORIES = {
+    # (já em Quartzo no ano t?, Quartzo no ano t+1?) -> nome
+    (True, 1): "permanece_quartzo",
+    (False, 1): "cai_para_quartzo",
+    (True, 0): "sai_do_quartzo",
+    (False, 0): "fora_do_quartzo",
+}
+
+
+def trajectory_labels(pedra_t, y_true) -> pd.Series:
+    """Classifica cada estudante pela trajetória t -> t+1 em relação à Pedra Quartzo.
+
+    Sem pedra conhecida em t (ex.: "INCLUIR") -> "pedra_t_desconhecida".
+    """
+    pedra_t = pd.Series(pedra_t).reset_index(drop=True)
+    y = pd.Series(np.asarray(y_true)).astype(int)
+    was_q = pedra_t == config.QUARTZO
+    labels = [TRAJECTORIES[(bool(q), int(t))] for q, t in zip(was_q, y)]
+    return pd.Series(labels).where(pedra_t.notna(), "pedra_t_desconhecida")
+
+
+def trajectory_report(pedra_t, y_true, proba, threshold: float) -> pd.DataFrame:
+    """Quantos de cada trajetória o modelo sinaliza.
+
+    Para quem está em Quartzo em t+1 a taxa é o recall do grupo; para os demais é a taxa de alarme.
+    A queda é detalhada pela pedra de origem (de onde o estudante está caindo).
+    """
+    flagged = np.asarray(proba) >= threshold
+    df = pd.DataFrame({
+        "trajetoria": trajectory_labels(pedra_t, y_true),
+        "pedra_t": pd.Series(pedra_t).reset_index(drop=True).fillna("desconhecida"),
+        "sinalizado": flagged,
+    })
+    order = ["permanece_quartzo", "cai_para_quartzo", "sai_do_quartzo", "fora_do_quartzo", "pedra_t_desconhecida"]
+    rows = []
+    for traj in order:
+        g = df[df.trajetoria == traj]
+        if len(g):
+            rows.append({"trajetoria": traj, "origem": "todas", "n": len(g),
+                         "sinalizados": int(g.sinalizado.sum()), "taxa_sinalizados": float(g.sinalizado.mean())})
+        if traj == "cai_para_quartzo":
+            for origem in ["agata", "ametista", "topazio"]:
+                h = g[g.pedra_t == origem]
+                if len(h):
+                    rows.append({"trajetoria": traj, "origem": origem, "n": len(h),
+                                 "sinalizados": int(h.sinalizado.sum()),
+                                 "taxa_sinalizados": float(h.sinalizado.mean())})
+    return pd.DataFrame(rows)
+
+
+def trajectory_metrics(pedra_t, y_true, proba, threshold: float) -> dict[str, float]:
+    """Recall separado em permanência e queda, e a precisão do sinal entre os que caem."""
+    traj = trajectory_labels(pedra_t, y_true).to_numpy()
+    flagged = np.asarray(proba) >= threshold
+
+    def rate(mask):
+        return float(flagged[mask].mean()) if mask.any() else float("nan")
+
+    not_q_in_t = np.isin(traj, ["cai_para_quartzo", "fora_do_quartzo"])
+    return {
+        "recall_permanece": rate(traj == "permanece_quartzo"),
+        "recall_queda": rate(traj == "cai_para_quartzo"),
+        # entre quem NÃO está em Quartzo hoje e foi sinalizado, quantos de fato caem
+        "precisao_queda": float((traj[not_q_in_t & flagged] == "cai_para_quartzo").mean())
+        if (not_q_in_t & flagged).any() else float("nan"),
+        "alarme_fora_do_quartzo": rate(traj == "fora_do_quartzo"),
+    }
+
+
+def _all_metrics(y, p, thr, pedra_t) -> dict[str, float]:
+    m = evaluate(y, p, thr)
+    m.update(trajectory_metrics(pedra_t, y, p, thr))
+    return m
+
+
+def bootstrap_metrics(y_true, proba, threshold: float, pedra_t, n_boot: int = 1000,
+                      seed: int = config.RANDOM_STATE, ci: float = 0.95) -> pd.DataFrame:
+    """Intervalo de confiança por bootstrap (reamostra estudantes do teste com reposição)."""
+    y, p, pt = np.asarray(y_true), np.asarray(proba), pd.Series(pedra_t).reset_index(drop=True)
+    point = _all_metrics(y, p, threshold, pt)
+    rng = np.random.default_rng(seed)
+    draws = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, len(y), len(y))
+        if len(np.unique(y[idx])) < 2:
+            continue
+        draws.append(_all_metrics(y[idx], p[idx], threshold, pt.iloc[idx].reset_index(drop=True)))
+    draws = pd.DataFrame(draws)
+    a = (1 - ci) / 2
+    keys = ["pr_auc", "recall", "precision", "brier", "recall_permanece", "recall_queda", "precisao_queda"]
+    return pd.DataFrame([{"metrica": k, "valor": point[k],
+                          "ic_inf": float(np.nanquantile(draws[k], a)),
+                          "ic_sup": float(np.nanquantile(draws[k], 1 - a))} for k in keys])
+
+
+def bootstrap_difference(y_true, proba_a, proba_b, n_boot: int = 1000, seed: int = config.RANDOM_STATE,
+                         ci: float = 0.95) -> dict[str, float]:
+    """PR-AUC(a) - PR-AUC(b) com bootstrap pareado (mesmos estudantes nas duas medidas)."""
+    y, pa, pb = np.asarray(y_true), np.asarray(proba_a), np.asarray(proba_b)
+    rng = np.random.default_rng(seed)
+    diffs = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, len(y), len(y))
+        if len(np.unique(y[idx])) < 2:
+            continue
+        diffs.append(average_precision_score(y[idx], pa[idx]) - average_precision_score(y[idx], pb[idx]))
+    diffs = np.asarray(diffs)
+    a = (1 - ci) / 2
+    return {
+        "diferenca_pr_auc": float(average_precision_score(y, pa) - average_precision_score(y, pb)),
+        "ic_inf": float(np.quantile(diffs, a)),
+        "ic_sup": float(np.quantile(diffs, 1 - a)),
+        "prob_a_melhor": float(np.mean(diffs > 0)),
+    }
+
+
+def operational_summary(pedra_t, y_true, proba, threshold: float) -> dict[str, float]:
+    """Os números do modelo traduzidos para a rotina da equipe pedagógica (por ciclo avaliado)."""
+    y = np.asarray(y_true).astype(int)
+    flagged = np.asarray(proba) >= threshold
+    traj = trajectory_labels(pedra_t, y).to_numpy()
+    falls, stays = traj == "cai_para_quartzo", traj == "permanece_quartzo"
+    return {
+        "estudantes_avaliados": int(len(y)),
+        "estudantes_sinalizados": int(flagged.sum()),
+        "pct_sinalizados": float(flagged.mean()),
+        "acertos_por_100_sinalizados": float(100 * y[flagged].mean()) if flagged.any() else float("nan"),
+        "quartzo_em_t1": int(y.sum()),
+        "permanecem_quartzo": int(stays.sum()),
+        "permanencias_sinalizadas": int((stays & flagged).sum()),
+        "caem_para_quartzo": int(falls.sum()),
+        "quedas_sinalizadas": int((falls & flagged).sum()),
+        "quedas_nao_sinalizadas": int((falls & ~flagged).sum()),
+    }

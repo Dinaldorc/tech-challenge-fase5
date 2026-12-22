@@ -34,6 +34,21 @@ def _target_quartzo(nxt: pd.DataFrame) -> pd.Series:
     return (nxt["pedra"] == "quartzo").astype("Int64").where(valid)
 
 
+def pair_next_year(silver: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Junta (estudante, t), já com as features de tendência, a (estudante, t+1).
+
+    Retorna o par (merged, nxt_view): merged tem as colunas do ano t com o nome original e as do
+    ano t+1 com sufixo "_next"; nxt_view traz só as colunas de t+1, sem o sufixo, alinhadas a merged.
+    """
+    cur = add_trend_features(silver)
+    nxt = silver.copy()
+    nxt[config.YEAR_COL] = nxt[config.YEAR_COL] - 1  # alinha t+1 com t
+    merged = cur.merge(nxt, on=[config.ID_COL, config.YEAR_COL], suffixes=("", "_next"), how="inner")
+    nxt_view = merged[[c for c in merged.columns if c.endswith("_next")]]
+    nxt_view.columns = [c[: -len("_next")] for c in nxt_view.columns]
+    return merged, nxt_view
+
+
 TARGET_STRATEGIES = ("quartzo_next_year", "defasagem_next_year", "not_pv_next_year", "inde_drop_next_year")
 
 
@@ -46,13 +61,7 @@ def build_next_year_dataset(silver: pd.DataFrame, strategy: str = config.TARGET_
     if strategy not in TARGET_STRATEGIES:
         raise ValueError(f"strategy deve ser uma de {TARGET_STRATEGIES}")
 
-    cur = add_trend_features(silver)
-    nxt = silver.copy()
-    nxt[config.YEAR_COL] = nxt[config.YEAR_COL] - 1  # alinha t+1 com t
-    merged = cur.merge(nxt, on=[config.ID_COL, config.YEAR_COL], suffixes=("", "_next"), how="inner")
-
-    nxt_view = merged[[c for c in merged.columns if c.endswith("_next")]]
-    nxt_view.columns = [c[: -len("_next")] for c in nxt_view.columns]
+    merged, nxt_view = pair_next_year(silver)
 
     if strategy == "quartzo_next_year":
         merged[config.TARGET_COL] = _target_quartzo(nxt_view)
@@ -63,9 +72,13 @@ def build_next_year_dataset(silver: pd.DataFrame, strategy: str = config.TARGET_
     else:
         merged[config.TARGET_COL] = _target_inde_drop(nxt_view, merged["inde"])
 
-    keep = [config.ID_COL, config.YEAR_COL] + feature_columns(merged) + [config.TARGET_COL]
+    # pedra do ano t: só para a análise de trajetória (permanece x cai para Quartzo), nunca feature
+    aux = [c for c in config.AUX_COLS if c in merged.columns]
+    keep = [config.ID_COL, config.YEAR_COL] + feature_columns(merged) + aux + [config.TARGET_COL]
     out = merged[keep].dropna(subset=[config.TARGET_COL]).reset_index(drop=True)
     out[config.TARGET_COL] = out[config.TARGET_COL].astype(int)
+    for c in aux:  # texto com None (null no Spark), nunca NaN misturado com str
+        out[c] = out[c].astype(object).where(out[c].notna(), None)
     return out
 
 

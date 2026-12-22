@@ -31,7 +31,8 @@ from src import config
 from src.features import feature_columns, temporal_split
 from src.predict import RiscoAcompanhamentoModel
 from src.train import (
-    build_models, choose_threshold, evaluate, oof_predictions, promotion_decision, segment_report, used_features,
+    bootstrap_difference, bootstrap_metrics, build_models, choose_threshold, evaluate, oof_predictions,
+    operational_summary, promotion_decision, segment_report, trajectory_metrics, trajectory_report, used_features,
 )
 
 mlflow.set_registry_uri("databricks-uc")
@@ -128,6 +129,55 @@ display(seg)
 # COMMAND ----------
 
 # MAGIC %md
+# MAGIC ## Quem permanece e quem cai para Quartzo
+# MAGIC
+# MAGIC Só avaliação: nada aqui muda o quality gate ou o modelo promovido (decididos acima).
+# MAGIC
+# MAGIC Os estudantes em Quartzo no ano t+1 têm duas trajetórias bem diferentes:
+# MAGIC * **permanece_quartzo**: já estava em Quartzo no ano t. É o caso fácil: o INDE já está baixo.
+# MAGIC * **cai_para_quartzo**: estava em Ágata, Ametista ou Topázio e caiu. É o caso que a equipe mais
+# MAGIC   precisa antecipar, porque o estudante ainda não aparece como prioridade.
+# MAGIC
+# MAGIC Um recall agregado alto pode esconder um modelo que só reconhece quem já está em Quartzo. Por isso
+# MAGIC o recall é separado por trajetória e a queda é detalhada pela pedra de origem. Os intervalos de
+# MAGIC confiança (bootstrap, 1.000 reamostragens dos estudantes do teste) mostram a incerteza de um teste
+# MAGIC pequeno.
+
+# COMMAND ----------
+
+traj_compare = sorted({final_name, best_cand, decision["best_baseline"]})
+traj_metrics = pd.DataFrame({
+    n: trajectory_metrics(test["pedra"], y_te, fitted[n].predict_proba(X_te)[:, 1], results[n]["threshold"])
+    for n in traj_compare
+}).T
+display(traj_metrics.reset_index(names="modelo"))
+
+traj_reports = {}
+for n in traj_compare:
+    p = fitted[n].predict_proba(X_te)[:, 1]
+    traj_reports[n] = trajectory_report(test["pedra"], y_te, p, results[n]["threshold"])
+    print(f"Trajetórias — {n}:")
+    display(traj_reports[n])
+
+# COMMAND ----------
+
+ci_final = bootstrap_metrics(y_te, final_proba, final_threshold, test["pedra"])
+print(f"Intervalos de confiança de 95% — {final_name}:")
+display(ci_final)
+
+diff_vs = {}
+for n in traj_compare:
+    if n != final_name:
+        diff_vs[n] = bootstrap_difference(y_te, fitted[n].predict_proba(X_te)[:, 1], final_proba)
+        print(f"PR-AUC({n}) - PR-AUC({final_name}):", {k: round(v, 3) for k, v in diff_vs[n].items()})
+
+ops = operational_summary(test["pedra"], y_te, final_proba, final_threshold)
+print(f"Resumo operacional — {final_name} (ciclo de teste):")
+print(json.dumps(ops, indent=2, ensure_ascii=False))
+
+# COMMAND ----------
+
+# MAGIC %md
 # MAGIC ## Log do modelo final (pyfunc com validação de entrada)
 # MAGIC
 # MAGIC O modelo é logado no run de origem (promovido ou, se nada foi promovido, o candidato, para
@@ -146,6 +196,11 @@ with mlflow.start_run(run_id=results[final_name]["run_id"]):
     best_base = decision["best_baseline"]
     mlflow.log_metrics({f"test_baseline_{k}": v for k, v in test_metrics[best_base].items()})
     mlflow.log_table(seg, "segment_report_fase.json")
+    mlflow.log_metrics({f"test_{k}": v for k, v in traj_metrics.loc[final_name].items()})
+    for n, rep in traj_reports.items():
+        mlflow.log_table(rep, f"trajetorias_{n}.json")
+    mlflow.log_table(ci_final, "intervalos_confianca.json")
+    mlflow.log_dict({"comparacoes_pr_auc": diff_vs, "resumo_operacional": ops}, "incerteza_e_operacao.json")
     mlflow.set_tags({
         "quality_gate": "passed" if passed else "failed",
         "promotion_rule": decision["rule"],
@@ -168,3 +223,76 @@ handoff = {"run_id": results[final_name]["run_id"], "model_uri": info.model_uri,
            "model": final_name, "rule": decision["rule"], "features": final_features}
 print(json.dumps(handoff, indent=2, ensure_ascii=False))
 # O notebook 03 localiza este run pela tag `quality_gate` no experimento.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Complemento: em qual pedra o estudante estará em t+1 (multiclasse)
+# MAGIC
+# MAGIC Análise **complementar**: o alvo oficial continua sendo Pedra Quartzo em t+1 (binário, acima).
+# MAGIC Este modelo não passa pelo quality gate, não é registrado nem servido.
+# MAGIC
+# MAGIC * Mesmos pares t → t+1, mesmas features e mesma divisão temporal do alvo oficial; Casa Mágica em t+1 fora.
+# MAGIC * Classes ordenadas: Quartzo < Ágata < Ametista < Topázio. Métrica principal: **kappa com peso quadrático
+# MAGIC   (QWK)**, que pune mais errar três faixas do que uma.
+# MAGIC * Baselines: `baseline_repete` (repete a pedra atual) e `baseline_inde` (só o INDE do ano t).
+# MAGIC * Candidatos: logística multinomial, ordinal de Frank & Hall e gradient boosting. Escolha pela CV do
+# MAGIC   treino; teste usado uma única vez.
+# MAGIC * `acerto_quem_muda`: acerto entre os estudantes que mudam de pedra (o baseline que repete acerta 0%).
+
+# COMMAND ----------
+
+from src import multiclass as mc
+
+silver = spark.table(config.TABLE_SILVER).toPandas()
+pedra_df = mc.build_pedra_dataset(silver)
+pedra_features = feature_columns(pedra_df)
+pedra_cols = pedra_features + [mc.CURRENT_PEDRA_COL]
+p_train, p_test = temporal_split(pedra_df)
+pX_tr, py_tr, pg_tr = p_train[pedra_cols], p_train[mc.PEDRA_TARGET_COL], p_train[config.ID_COL]
+pX_te, py_te = p_test[pedra_cols], p_test[mc.PEDRA_TARGET_COL]
+print(f"pares={len(pedra_df)} | treino={len(p_train)} | teste={len(p_test)}")
+
+print("Transição de pedra (todos os pares, contagem):")
+display(mc.transition_matrix(pedra_df).reset_index())
+print("Transição de pedra (proporção por linha):")
+display(mc.transition_matrix(pedra_df, normalize=True).round(3).reset_index())
+
+# COMMAND ----------
+
+pedra_models = mc.build_models(pedra_features)
+pedra_cv = {
+    name: mc.evaluate(py_tr, mc.oof_predictions(m, pX_tr, py_tr, pg_tr), p_train[mc.CURRENT_PEDRA_COL])
+    for name, m in pedra_models.items()
+}
+pedra_cv_table = pd.DataFrame(pedra_cv).T.sort_values(mc.PRIMARY_METRIC, ascending=False)
+display(pedra_cv_table.reset_index(names="modelo"))
+
+pedra_best = max([n for n in pedra_models if n.startswith("cand")], key=lambda n: pedra_cv[n][mc.PRIMARY_METRIC])
+print("Candidato escolhido na CV do treino:", pedra_best)
+
+pedra_test = {}
+for name in ["baseline_repete", "baseline_inde", pedra_best]:
+    fitted_p = pedra_models[name].fit(pX_tr, py_tr)
+    pred = fitted_p.predict(pX_te)
+    pedra_test[name] = mc.evaluate(py_te, pred, p_test[mc.CURRENT_PEDRA_COL])
+    if name == pedra_best:
+        pedra_confusion = mc.confusion_table(py_te, pred)
+pedra_test_table = pd.DataFrame(pedra_test).T
+display(pedra_test_table.reset_index(names="modelo"))
+print(f"Matriz de confusão no teste ({pedra_best}):")
+display(pedra_confusion.reset_index(names="real"))
+
+# COMMAND ----------
+
+# Run separado, sem a tag quality_gate (o notebook 03 só procura runs com essa tag) e sem log de modelo.
+with mlflow.start_run(run_name="complemento_pedra_multiclasse"):
+    mlflow.set_tags({"analise": "complementar", "alvo": "pedra_next_year", "git_commit": git_commit})
+    mlflow.log_params({"candidato": pedra_best, "metrica_principal": mc.PRIMARY_METRIC,
+                       "n_features": len(pedra_features)})
+    for name, m in pedra_cv.items():
+        mlflow.log_metrics({f"cv_{name}_{k}": v for k, v in m.items()})
+    for name, m in pedra_test.items():
+        mlflow.log_metrics({f"test_{name}_{k}": v for k, v in m.items()})
+    mlflow.log_table(mc.transition_matrix(pedra_df).reset_index(), "transicao_pedra.json")
+    mlflow.log_table(pedra_confusion.reset_index(names="real"), "confusao_pedra_teste.json")
