@@ -17,7 +17,7 @@
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 repo_root = os.path.abspath(os.path.join(os.getcwd(), ".."))
 if repo_root not in sys.path:
@@ -95,14 +95,20 @@ SERVING_OK = False
 try:
     existing = [e.name for e in w.serving_endpoints.list()]
     if config.SERVING_ENDPOINT_NAME in existing:
-        w.serving_endpoints.update_config_and_wait(name=config.SERVING_ENDPOINT_NAME, served_entities=[served])
+        w.serving_endpoints.update_config_and_wait(name=config.SERVING_ENDPOINT_NAME, served_entities=[served],
+                                                   timeout=timedelta(minutes=40))
     else:
-        w.serving_endpoints.create_and_wait(name=config.SERVING_ENDPOINT_NAME,
-                                            config=EndpointCoreConfigInput(served_entities=[served]))
+        # a criação do endpoint costuma levar de 10 a 20 minutos
+        w.serving_endpoints.create_and_wait(
+            name=config.SERVING_ENDPOINT_NAME,
+            config=EndpointCoreConfigInput(name=config.SERVING_ENDPOINT_NAME, served_entities=[served]),
+            timeout=timedelta(minutes=40),
+        )
     SERVING_OK = True
     print("Endpoint pronto:", config.SERVING_ENDPOINT_NAME)
 except Exception as e:
-    print("Model Serving indisponível neste workspace — usando fallback pyfunc. Motivo:", e)
+    print("Não foi possível usar o Model Serving — usando fallback pyfunc (não é deploy em endpoint).")
+    print("Motivo:", type(e).__name__, e)
 
 # COMMAND ----------
 
