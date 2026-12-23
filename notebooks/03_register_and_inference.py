@@ -22,6 +22,10 @@ from datetime import datetime, timezone
 repo_root = os.path.abspath(os.path.join(os.getcwd(), ".."))
 if repo_root not in sys.path:
     sys.path.insert(0, repo_root)
+# Descarta versões do src/ já carregadas nesta sessão: depois de um Pull no Git folder, o import
+# passa a ler os arquivos atualizados do disco sem precisar reiniciar o Python.
+for _mod in [m for m in sys.modules if m == "src" or m.startswith("src.")]:
+    del sys.modules[_mod]
 
 import mlflow
 import pandas as pd
