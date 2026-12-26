@@ -1,6 +1,6 @@
 # Model card — risco_acompanhamento
 
-> Preencher com os resultados reais após rodar os notebooks 01–03.
+> Resultados da execução oficial na Databricks (notebooks 01–03, commit `8aadc9d`), salvo indicação em contrário.
 
 ## Objetivo
 Sinalizar estudantes que **talvez** precisem de acompanhamento adicional no próximo ciclo, para apoiar a
@@ -9,47 +9,111 @@ investigação da equipe pedagógica. Não substitui avaliação humana.
 ## Definição do problema (Requisito 1)
 | Item | Definição |
 |---|---|
+| Objetivo | Antecipar quem estará na faixa mais baixa do INDE no próximo ciclo, para a equipe priorizar a conversa pedagógica |
 | Unidade de análise | estudante-ano |
-| População | estudantes avaliados no ano *t* que também aparecem no ano *t+1* |
+| População | estudantes avaliados no ano *t* que também aparecem no ano *t+1* (2022→2023, 2023→2024, 2024→2025) |
 | Momento da previsão | após o fechamento dos indicadores do ano *t* |
-| Variável-alvo | _a confirmar após EDA_ (`config.TARGET_STRATEGY`) |
-| Features | indicadores do ano *t* (INDE, IAA, IEG, IPS, IPP, IDA, IPV, IAN), fase, idade, anos na PM, defasagem |
-| Excluídas | nome, RA, gênero, instituição, turma, avaliadores, recomendações (identificadores, sensíveis ou pós-fato) |
+| Variável-alvo | estudante na **Pedra Quartzo** (INDE < 6,0) no ano *t+1*; Casa Mágica em *t+1* fora (INDE com outra fórmula). `config.TARGET_STRATEGY = "quartzo_next_year"` |
+| Hipótese de uso | a cada fechamento de ciclo, a equipe recebe a lista de sinalizados e decide, caso a caso, quem acompanhar |
+| Features candidatas | indicadores do ano *t* (INDE, IAA, IEG, IPS, IPP, IDA, IPV, IAN), fase, idade, anos na PM, defasagem e a variação de cada indicador entre *t-1* e *t* |
+| Features do modelo promovido | **só o INDE do ano *t*** |
+| Excluídas | nome, RA, gênero, instituição, turma, avaliadores, recomendações, pedra do ano *t* (identificadores, sensíveis ou pós-fato) |
+
+### Por que esse alvo
+O notebook 01 compara quatro alvos possíveis (prevalência por ano de origem 2022 / 2023 / 2024):
+
+| Alvo | Prevalência | Decisão |
+|---|---|---|
+| **Quartzo em t+1** | 9,1% / 11,4% / 13,3% | **escolhido**: definição oficial e estável (INDE < 6,0 em todos os anos) |
+| Defasagem em t+1 | 61% / 40% / 49% | descartado: a regra da fase ideal mudou em 2024 e as fases foram renumeradas em 2025, o rótulo não é comparável entre anos |
+| Não atingir o Ponto de Virada | — | descartado: sem rótulo observável nos anos seguintes |
+| Queda do INDE | 51% / 50% / 59% | descartado: qualquer oscilação conta, sem significado pedagógico claro |
 
 ## Dados
-- Anos: _preencher_ · Registros: _preencher_ · Prevalência do alvo: _preencher_
-- Perda por ausência em *t+1*: _preencher_ (possível viés de evasão)
+- Base PEDE com 4 abas (2022–2025): **4.092 registros** de **2.017 estudantes** (860 / 1.014 / 1.156 / 1.062 por ano).
+- Em 2025 o RA foi renumerado: os estudantes foram vinculados a 2024 por data de nascimento + gênero + ano
+  de ingresso (706 de 767 vinculados).
+- Pares *t → t+1* com rótulo: **1.941** de 3.030 registros que poderiam ter ano seguinte. **Prevalência do alvo: 11,4%** (221 positivos).
+- **Perda por ausência em *t+1*: 35,9%** dos registros (estudante saiu, se formou ou não foi vinculado).
+  O modelo só aprende com quem permanece na Associação: possível viés de evasão.
 
 ## Validação
-- Treino: pares com origem em _anos_ · Teste: origem em _ano_
-- Seleção de modelo e limiar: CV de 5 folds agrupada por estudante, só no treino
+- **Treino:** 1.262 pares com origem em 2022 e 2023 (prevalência 10,4%) · **Teste:** 679 pares com origem em 2024 (prevalência 13,3%).
+- Seleção de modelo e limiar: validação cruzada de 5 folds agrupada por estudante, **só no treino**.
+  O teste é usado uma única vez, para o quality gate.
 
-## Resultados
-| Modelo | PR-AUC | ROC-AUC | Recall | Precisão | F1 | Brier |
-|---|---|---|---|---|---|---|
-| baseline_prior | | | | | | |
-| baseline_inde | | | | | | |
-| candidato | | | | | | |
-
-## Quality gate (definido antes do treino — `src/config.py`)
-| Critério | Limite | Resultado |
+### Métricas (Requisito 3)
+| Papel | Métrica | Justificativa |
 |---|---|---|
-| Ganho de PR-AUC sobre o melhor baseline | ≥ 0,02 | |
-| Recall no limiar | ≥ 0,60 | |
-| Precisão no limiar | ≥ 0,30 | |
-| Brier | ≤ 0,25 | |
+| Principal | **PR-AUC** | classe positiva rara (~11%): a ROC-AUC fica otimista; a PR-AUC mede o acerto justamente nos casos raros |
+| No limiar | Recall (≥ 0,60) | falso negativo é o erro mais caro: estudante que precisava de apoio não é sinalizado |
+| No limiar | Precisão (≥ 0,30) | limita falsos alarmes para não sobrecarregar a equipe |
+| Calibração | Brier (≤ 0,25) | a saída é uma probabilidade e precisa ser confiável |
+| Complementares | ROC-AUC, F1 | comparação geral |
+| Segmentos | métricas por fase e por trajetória (permanece / cai para Quartzo) | evitar que a média esconda erros relevantes |
 
-**Decisão:** _promovido / rejeitado_ — justificativa.
+## Resultados no teste (origem 2024)
+| Modelo | Features | PR-AUC | ROC-AUC | Recall | Precisão | F1 | Brier |
+|---|---|---|---|---|---|---|---|
+| baseline_prior (repete a prevalência) | — | 0,133 | 0,500 | 0,000 | 0,000 | 0,000 | 0,116 |
+| baseline_defasagem¹ | defasagem | 0,217 | 0,708 | 0,822 | 0,230 | 0,359 | 0,185 |
+| **baseline_inde (promovido)** | INDE | **0,554** | **0,876** | 0,733 | **0,418** | **0,532** | **0,123** |
+| cand_logreg_tend (escolhido na CV) | 19 features | 0,498 | 0,841 | **0,844** | 0,299 | 0,442 | 0,224 |
+
+¹ Recall, precisão e F1 do baseline_defasagem vêm da execução local; o limiar pode variar levemente na
+Databricks (ver limitações). As demais métricas não dependem do limiar e são idênticas nas duas execuções.
+
+Na validação cruzada do treino, a logística com tendência teve a maior PR-AUC entre os candidatos
+(logística, random forest e gradient boosting, com e sem tendência) e foi o candidato levado ao teste.
+Uma busca de hiperparâmetros do random forest (96 combinações) também ficou abaixo da logística na CV.
+
+## Quality gate (Requisito 6)
+Critérios definidos em `src/config.py` antes do treino:
+
+| Critério | Limite | cand_logreg_tend | baseline_inde (critérios absolutos) |
+|---|---|---|---|
+| Ganho de PR-AUC sobre o melhor baseline | ≥ 0,02 | **−0,055 ✗** | +0,421 sobre o baseline_prior ✓ |
+| Recall no limiar | ≥ 0,60 | 0,844 ✓ | 0,733 ✓ |
+| Precisão no limiar | ≥ 0,30 | **0,299 ✗** | 0,418 ✓ |
+| Brier | ≤ 0,25 | 0,224 ✓ | 0,123 ✓ |
+
+**Decisão: o candidato foi rejeitado e o `baseline_inde` foi promovido pela regra v2.**
+
+**Regra de promoção v2** (`config.FALLBACK_ORDER`):
+1. O candidato é promovido se passar em todos os critérios.
+2. Se não passar, promove-se o modelo mais simples (`baseline_inde`, depois `baseline_defasagem`) que cumpra
+   os critérios absolutos e supere o `baseline_prior` pela margem mínima de PR-AUC.
+3. Se nenhum cumprir, nada é promovido e o `@champion` anterior permanece.
+
+**Transparência:** a regra v2 foi adicionada depois da primeira execução local, quando o gate reprovou o
+candidato e o pipeline ficaria sem modelo para o deploy. Ela foi fixada antes da execução oficial na
+Databricks e não altera os critérios nem o modelo candidato.
+
+### Por que um modelo simples em produção
+- O modelo oficial é uma **regressão logística com o INDE**. A referência ingênua é o `baseline_prior`, que
+  só repete a prevalência: o modelo oficial o supera por +0,42 de PR-AUC e cumpre todos os critérios absolutos.
+- O candidato com 19 features **não superou** o modelo simples: diferença de PR-AUC de −0,055, IC 95%
+  [−0,124; +0,003], e ele foi melhor em só 3,4% de 1.000 reamostragens (bootstrap pareado).
+- Promover o mais simples quando o complexo não ganha é o gate funcionando, não conveniência. Além disso,
+  um modelo de uma variável é fácil de explicar para a equipe pedagógica.
 
 ## Limiar e custo dos erros
 - **Falso negativo:** estudante que precisava de apoio não é sinalizado → custo maior.
 - **Falso positivo:** equipe revisa um caso sem necessidade → custo de tempo.
-- O limiar é o maior valor que mantém recall ≥ 0,70 na CV do treino.
+- O limiar é o maior valor que mantém recall ≥ 0,70 na CV do treino. Para o modelo promovido: **0,511**.
+- Efeito no teste: 158 de 679 estudantes sinalizados (23%); 42 de cada 100 sinalizados de fato chegam a
+  Quartzo; 24 dos 90 casos reais não são sinalizados (todos quedas, ver abaixo).
 
-## Registro
-- Nome: `workspace.passos_magicos.risco_acompanhamento` · Versão: _n_ · Alias: `@champion`
-- Entrada: features numéricas (nulos permitidos; faixas em `config.FEATURE_RANGES`)
-- Saída: `status`, `erros`, `probabilidade`, `sinal_apoio`, `faixa`, `limiar`, `aviso`
+## Registro e deploy (Requisitos 5 e 7)
+- Nome: `workspace.passos_magicos.risco_acompanhamento` · **Versão: 3** · Alias: **`@champion`**
+- Tags da versão: `quality_gate`, `source_run_id`, `model`, `promotion_rule`.
+- Endpoint de Model Serving: **`passos-magicos-risco`** (CPU, Small, scale to zero), consumido pelo notebook 03
+  e pelo cliente REST `scripts/client_rest.py`.
+- Assinatura de entrada: `inde` (double). Campos extras enviados pelo cliente são ignorados; nulos são aceitos.
+- Validação embutida no modelo: tipo numérico e faixa plausível (`config.FEATURE_RANGES`, INDE em [0, 10]).
+  Entrada inválida retorna `status = erro` com a mensagem, sem derrubar as demais linhas.
+- Saída: `status`, `erros`, `probabilidade`, `sinal_apoio` (sim/não, pelo limiar), `faixa`
+  (baixa < 0,4 ≤ média < 0,7 ≤ alta), `limiar` e `aviso` de uso responsável.
 
 ## Análise de erros: quem permanece e quem cai para Quartzo
 Só avaliação (não muda o gate nem o modelo promovido). Números da execução oficial na Databricks (notebook 02).

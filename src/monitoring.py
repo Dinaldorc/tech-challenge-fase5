@@ -39,3 +39,80 @@ def drift_report(reference: pd.DataFrame, current: pd.DataFrame, features: list[
             }
         )
     return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Verificações do Job mensal de monitoramento (notebook 04)
+# Cada verificação vira uma linha: grupo, verificacao, valor, limite, status, detalhe.
+# status: ok | atencao | falha | amostra_insuficiente | info. Só "falha" faz o Job falhar.
+# ---------------------------------------------------------------------------
+def _row(grupo, verificacao, valor, limite, status, detalhe=""):
+    return {"grupo": grupo, "verificacao": verificacao,
+            "valor": None if valor is None or (isinstance(valor, float) and np.isnan(valor)) else float(valor),
+            "limite": None if limite is None else float(limite), "status": status, "detalhe": detalhe}
+
+
+def recent_window(log: pd.DataFrame, days: int, now: pd.Timestamp, ts_col: str = "ts") -> pd.DataFrame:
+    """Linhas do log de inferência dos últimos `days` dias."""
+    ts = pd.to_datetime(log[ts_col], utc=True, errors="coerce")
+    return log[ts >= now - pd.Timedelta(days=days)].reset_index(drop=True)
+
+
+def inference_log_checks(log: pd.DataFrame, reference: pd.DataFrame, features: list[str],
+                         reference_flag_rate: float, criteria: dict) -> list[dict]:
+    """Sinais operacionais e de drift a partir do log de inferência (sem rótulo).
+
+    Com menos de criteria["min_registros"] linhas, as verificações não são conclusivas e ficam como
+    "amostra_insuficiente" (ex.: só as chamadas de demonstração do notebook 03).
+    """
+    n = len(log)
+    min_n = criteria["min_registros"]
+    rows = [_row("operacao", "chamadas_na_janela", n, None, "info")]
+    if n < min_n:
+        rows.append(_row("operacao", "pct_rejeitadas", None, criteria["max_pct_rejeitadas"],
+                         "amostra_insuficiente", f"{n} chamadas < {min_n}"))
+    else:
+        pct = float((log["status"] == "erro").mean())
+        rows.append(_row("operacao", "pct_rejeitadas", pct, criteria["max_pct_rejeitadas"],
+                         "falha" if pct > criteria["max_pct_rejeitadas"] else "ok"))
+
+    ok = log[log["status"] == "ok"]
+    if len(ok) < min_n:
+        rows.append(_row("operacao", "razao_pct_sinal_sim", None, criteria["razao_max_sinal"],
+                         "amostra_insuficiente", f"{len(ok)} previsões válidas < {min_n}"))
+        for f in features:
+            rows.append(_row("drift", f"psi_{f}", None, PSI_ALERT, "amostra_insuficiente",
+                             f"{len(ok)} previsões válidas < {min_n}"))
+        return rows
+
+    flag_rate = float((ok["sinal_apoio"] == "sim").mean())
+    ratio = flag_rate / reference_flag_rate if reference_flag_rate > 0 else float("nan")
+    lim = criteria["razao_max_sinal"]
+    rows.append(_row("operacao", "razao_pct_sinal_sim", ratio, lim,
+                     "falha" if ratio > lim or ratio < 1 / lim else "ok",
+                     f"{flag_rate:.1%} no log vs {reference_flag_rate:.1%} na referência"))
+    for f in features:
+        value = psi(reference[f], ok[f].astype(float))
+        status = "falha" if value > PSI_ALERT else "atencao" if value > PSI_WARN else "ok"
+        rows.append(_row("drift", f"psi_{f}", value, PSI_ALERT, status))
+    return rows
+
+
+def performance_checks(metrics: dict, criteria: dict, label_year: int) -> list[dict]:
+    """Desempenho do @champion no ano mais recente com rótulo observado (recall separado por trajetória)."""
+    spec = [("pr_auc", "min_pr_auc"), ("recall", "min_recall"),
+            ("recall_queda", "min_recall_queda"), ("recall_permanece", "min_recall_permanece")]
+    rows = []
+    for metric, key in spec:
+        value = metrics.get(metric, float("nan"))
+        if value is None or np.isnan(value):
+            rows.append(_row("desempenho", metric, None, criteria[key], "amostra_insuficiente",
+                             f"sem casos no ano de origem {label_year}"))
+        else:
+            rows.append(_row("desempenho", metric, value, criteria[key],
+                             "falha" if value < criteria[key] else "ok", f"ano de origem {label_year}"))
+    return rows
+
+
+def failed_checks(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if r["status"] == "falha"]

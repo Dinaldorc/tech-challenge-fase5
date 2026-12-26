@@ -1,23 +1,42 @@
 # Plano de monitoramento e governança
 
+Executado pelo Job **`passos_magicos_monitoramento`** (notebook 04) no dia 1 de cada mês. Limites em
+`config.MONITORING`; resultados em `workspace.passos_magicos.monitoring_report`. Se alguma verificação
+conclusiva ultrapassar o limite, o Job **falha e notifica** (notificação configurada na tela do Job).
+Verificações baseadas no log com menos de 30 chamadas na janela de 30 dias ficam como
+`amostra_insuficiente`, não como alerta.
+
 ## Métricas operacionais
 | Sinal | Fonte | Limite / ação |
 |---|---|---|
 | Latência e taxa de erro do endpoint | Model Serving (métricas do endpoint) | erro > 5% → investigar |
-| % de entradas rejeitadas (`status = erro`) | `inference_log` | > 10% → revisar integração do cliente |
+| % de entradas rejeitadas (`status = erro`) | `inference_log` (30 dias) | > 10% → falha; revisar integração do cliente |
 | Volume de chamadas por dia | `inference_log` | queda abrupta → verificar consumidor |
 
 ## Qualidade dos dados de entrada / drift
 | Sinal | Como | Limite |
 |---|---|---|
-| PSI por feature (referência = treino) | `src/monitoring.drift_report` | > 0,1 atenção · > 0,2 alerta |
+| PSI por feature (referência = treino) | `src/monitoring` | > 0,1 atenção · > 0,2 falha |
 | % nulos por feature | idem | aumento > 10 p.p. |
-| Distribuição das probabilidades e % `sinal_apoio = sim` | `inference_log` | variação > 2× a prevalência do treino |
+| % `sinal_apoio = sim` no log vs. no ano de referência (23% no teste) | `inference_log` (30 dias) | mais que o dobro ou menos que a metade → falha |
+
+### Situação observada na execução oficial
+- PSI do INDE entre treino (origem 2022–2023) e teste (origem 2024): **0,1075 → atenção**.
+- A prevalência de Quartzo em *t+1* subiu de 9,1% (2022) para 11,4% (2023) e 13,3% (2024). Se a tendência
+  continuar, o limiar escolhido no treino tende a sinalizar menos casos do que o necessário.
 
 ## Qualidade do modelo
-- Quando o ano *t+1* fechar, juntar os rótulos reais às previsões do `inference_log` e recalcular PR-AUC,
-  recall e precisão (o rótulo chega com ~1 ano de atraso).
-- Reavaliar/re-treinar se a PR-AUC cair abaixo do melhor baseline + 0,02 ou o recall cair abaixo de 0,60.
+- O rótulo chega com ~1 ano de atraso, e o `inference_log` não guarda identificador do estudante
+  (privacidade). Por isso o notebook 04 mede o desempenho avaliando o `@champion` no ano de origem mais
+  recente com rótulo na tabela gold. Quando uma nova base PEDE é carregada (notebook 01), esse ano avança.
+- Acompanhar o recall **separado por trajetória** (`src.train.trajectory_metrics`), não só o agregado:
+  - **recall da permanência** (já estava em Quartzo): esperado perto de 100%; queda indica problema grave;
+  - **recall da queda** (vinha de Ágata, Ametista ou Topázio): no teste foi 62% [50%; 73%]; é o caso que
+    a equipe mais precisa antecipar;
+  - **quedas vindas da Ametista**: 0 de 20 no teste, ponto cego conhecido do modelo atual.
+- Reavaliar/re-treinar se a PR-AUC cair abaixo de 0,45 (limite inferior do IC 95% do teste) ou o recall cair
+  abaixo de 0,60 (critério do gate).
+- Reavaliar também se o recall da queda cair abaixo de 50% (limite inferior do IC do teste).
 - Todo re-treino passa novamente pelo quality gate; o alias `@champion` só muda se aprovado.
 
 ## Segurança e privacidade

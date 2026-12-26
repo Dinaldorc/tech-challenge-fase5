@@ -113,6 +113,21 @@ QUALITY_GATE = {
 }
 TARGET_RECALL_FOR_THRESHOLD = 0.70  # limiar escolhido na validação cruzada do treino
 
+# ---------------------------------------------------------------------------
+# Monitoramento (notebook 04, Job mensal) — limites de docs/monitoring_plan.md
+# ---------------------------------------------------------------------------
+TABLE_MONITORING = f"{CATALOG}.{SCHEMA}.monitoring_report"
+MONITORING = {
+    "janela_dias": 30,            # log de inferência considerado em cada execução
+    "min_registros": 30,          # abaixo disso, verificações do log = "amostra_insuficiente"
+    "max_pct_rejeitadas": 0.10,   # entradas com status = erro
+    "razao_max_sinal": 2.0,       # % de sinal "sim" no log vs. no ano de referência (para mais ou para menos)
+    "min_pr_auc": 0.45,           # limite inferior do IC 95% do teste
+    "min_recall": 0.60,           # critério do quality gate
+    "min_recall_queda": 0.50,     # limite inferior do IC 95% do teste
+    "min_recall_permanece": 0.90, # esperado perto de 100%
+}
+
 # Regra de promoção v2 (adicionada após a 1ª execução local, antes da execução oficial no
 # Databricks; registrada no model card):
 #   1. O candidato escolhido na CV do treino é promovido se passar em TODOS os critérios acima.

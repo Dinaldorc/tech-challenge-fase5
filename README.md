@@ -6,23 +6,38 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 
 > As previsões são **sinais de apoio à investigação pedagógica**, nunca rótulos definitivos sobre um estudante.
 
+## Resumo
+| | |
+|---|---|
+| Alvo | estudante na **Pedra Quartzo** (INDE < 6,0) no ano seguinte, previsto com os indicadores do ano atual |
+| Dados | base PEDE 2022–2025: 4.092 registros, 1.941 pares ano → ano seguinte com rótulo, prevalência 11,4% |
+| Validação | treino com origem em 2022–2023, teste com origem em 2024; CV agrupada por estudante só no treino |
+| Modelo em produção | regressão logística com o INDE (`baseline_inde`), promovida pela regra v2 do quality gate |
+| Resultado no teste | PR-AUC 0,554 (prevalência 0,133), recall 0,73, precisão 0,42; antecipa todos que permanecem em Quartzo e 62% dos que caem |
+| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v3 `@champion`, endpoint `passos-magicos-risco` |
+
+Detalhes, decisões e limitações em [docs/model_card.md](docs/model_card.md).
+
 ## Estrutura
 
 ```
 notebooks/
+  00_setup_jobs.py                  cria/atualiza os Jobs de treino e de monitoramento
   01_data_quality_and_features.py   bronze → silver → gold, verificações de qualidade
   02_train_and_evaluate.py          baselines + candidatos, MLflow, quality gate; complemento multiclasse
   03_register_and_inference.py      registro UC, @champion, Model Serving, inferência, drift
+  04_monitoring.py                  monitoramento mensal: desempenho por trajetória, log, drift
 src/
   config.py      nomes de tabelas/modelo, alvo, features, critérios do quality gate
   data.py        ingestão, padronização, pseudonimização, relatório de qualidade
   features.py    alvo t → t+1, pré-processamento, divisão temporal
   train.py       modelos, CV agrupada, limiar, métricas, quality gate
   predict.py     validação de entrada + wrapper pyfunc servido
-  monitoring.py  PSI / drift
+  monitoring.py  PSI / drift, verificações do monitoramento mensal
+  jobs.py        definição dos Jobs (Lakeflow Jobs), versionada no Git
   multiclass.py  análise complementar: pedra em t+1 (não registrada nem servida)
 scripts/client_rest.py   cliente REST do endpoint
-tests/                   pytest (validação de entrada, alvo sem vazamento, gate)
+tests/                   pytest (validação de entrada, alvo sem vazamento, gate, trajetórias, multiclasse, monitoramento, Jobs)
 docs/                    architecture.md, model_card.md, monitoring_plan.md
 ```
 
@@ -33,7 +48,20 @@ docs/                    architecture.md, model_card.md, monitoring_plan.md
 2. **Workspace → Create → Git folder** apontando para este repositório.
 3. Rode o notebook 01 uma vez para criar o schema e o Volume; envie a base PEDE para
    `/Volumes/workspace/passos_magicos/raw/` e ajuste `RAW_FILE_NAME` em `src/config.py`.
-4. Rode os notebooks 01, 02 e 03 em ordem (compute serverless).
+4. Rode o notebook **00** uma vez para criar os Jobs e dispare **Run now** no Job `passos_magicos_treino`
+   (ou rode os notebooks 01, 02 e 03 em ordem). Compute serverless.
+5. O Job `passos_magicos_monitoramento` roda sozinho no dia 1 de cada mês; também pode ser disparado com **Run now**.
+
+### Orquestração (Jobs)
+| Job | Disparo | Tarefas |
+|---|---|---|
+| `passos_magicos_treino` | sob demanda | 01 dados/features → 02 treino/gate → 03 registro/deploy/inferência |
+| `passos_magicos_monitoramento` | mensal (dia 1, 8h, Brasília) | 04 monitoramento |
+
+* O monitoramento **falha e notifica** quando um limite de `docs/monitoring_plan.md` é ultrapassado. Não há
+  re-treino automático: uma pessoa avalia e dispara o Job de treino, que passa de novo pelo quality gate.
+* Cada execução do treino registra uma nova versão; o `@champion` só muda se o gate aprovar.
+* Os Jobs leem os notebooks do Git folder: dê **Pull** antes de disparar.
 
 ### 2. Local (VS Code) — desenvolvimento e testes
 ```bash
@@ -55,8 +83,8 @@ python scripts/client_rest.py
 | Recurso | Status no workspace |
 |---|---|
 | Unity Catalog | Disponível (Free Edition, catálogo `workspace`) |
-| Model Serving | Disponível no menu (CPU, sem GPU); criação do endpoint confirmada no notebook 03. Se falhar, o notebook usa `mlflow.pyfunc.load_model` (fallback; **não** é deploy em endpoint) |
-| Jobs | _a verificar_ |
+| Model Serving | **Confirmado**: endpoint `passos-magicos-risco` (CPU, Small, scale to zero) criado pelo notebook 03 e consumido pelo cliente REST. Se a criação falhar, o notebook usa `mlflow.pyfunc.load_model` (fallback; **não** é deploy em endpoint) e registra `canal = pyfunc_fallback` no log |
+| Jobs | Jobs de treino (sob demanda) e de monitoramento (mensal) definidos em `src/jobs.py` e criados pelo notebook 00, em compute serverless |
 | Compute | Apenas serverless (Free Edition) |
 
 ## Privacidade
