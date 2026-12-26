@@ -20,6 +20,18 @@ Verificações baseadas no log com menos de 30 chamadas na janela de 30 dias fic
 | % nulos por feature | idem | aumento > 10 p.p. |
 | % `sinal_apoio = sim` no log vs. no ano de referência (23% no teste) | `inference_log` (30 dias) | mais que o dobro ou menos que a metade → falha |
 
+### Primeira execução do Job de monitoramento (26/12/2026, v4)
+| Verificação | Valor | Limite | Status |
+|---|---|---|---|
+| PR-AUC (ano de origem 2024) | 0,554 | ≥ 0,45 | ok |
+| Recall | 0,733 | ≥ 0,60 | ok |
+| Recall da queda | 0,619 | ≥ 0,50 | ok |
+| Recall da permanência | 1,000 | ≥ 0,90 | ok |
+| Chamadas na janela de 30 dias | 16 (8 pelo endpoint, 8 pelo fallback) | — | info |
+| % rejeitadas, % sinal "sim", PSI do INDE no log | — | — | amostra insuficiente (< 30) |
+
+Resultado: **monitoramento aprovado**. As verificações do log só passam a valer com uso real do endpoint.
+
 ### Situação observada na execução oficial
 - PSI do INDE entre treino (origem 2022–2023) e teste (origem 2024): **0,1075 → atenção**.
 - A prevalência de Quartzo em *t+1* subiu de 9,1% (2022) para 11,4% (2023) e 13,3% (2024). Se a tendência

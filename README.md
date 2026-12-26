@@ -14,7 +14,8 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 | Validação | treino com origem em 2022–2023, teste com origem em 2024; CV agrupada por estudante só no treino |
 | Modelo em produção | regressão logística com o INDE (`baseline_inde`), promovida pela regra v2 do quality gate |
 | Resultado no teste | PR-AUC 0,554 (prevalência 0,133), recall 0,73, precisão 0,42; antecipa todos que permanecem em Quartzo e 62% dos que caem |
-| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v3 `@champion`, endpoint `passos-magicos-risco` |
+| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v4 `@champion` (gerada pelo Job de treino), endpoint `passos-magicos-risco` |
+| Orquestração | Job de treino sob demanda (01 → 02 → 03) e Job de monitoramento mensal (04), ambos executados com sucesso |
 
 Detalhes, decisões e limitações em [docs/model_card.md](docs/model_card.md).
 
@@ -84,9 +85,19 @@ python scripts/client_rest.py
 |---|---|
 | Unity Catalog | Disponível (Free Edition, catálogo `workspace`) |
 | Model Serving | **Confirmado**: endpoint `passos-magicos-risco` (CPU, Small, scale to zero) criado pelo notebook 03 e consumido pelo cliente REST. Se a criação falhar, o notebook usa `mlflow.pyfunc.load_model` (fallback; **não** é deploy em endpoint) e registra `canal = pyfunc_fallback` no log |
-| Jobs | Jobs de treino (sob demanda) e de monitoramento (mensal) definidos em `src/jobs.py` e criados pelo notebook 00, em compute serverless |
+| Jobs | **Confirmado**: Jobs de treino (sob demanda) e de monitoramento (mensal, dia 1 às 8h, UTC-3) definidos em `src/jobs.py`, criados pelo notebook 00 e executados com sucesso em compute serverless (treino: 5min19s; monitoramento: 44s) |
 | Compute | Apenas serverless (Free Edition) |
 
 ## Privacidade
 Nenhum dado da base está no repositório. O RA é convertido em hash e o nome é removido na camada silver.
 Credenciais apenas via OAuth / variáveis de ambiente / secrets.
+
+## Autor(es)
+- Afonso Augusto Santana Sales Rios (RM 373057)
+- Bruno Macedo da Silva (RM 374187)
+- Dinaldo Ribeiro de Carvalho (RM 370350)
+- Luís Gustavo Juliano de França (RM 371599)
+
+**Grupo:** 20  
+**Data:** 11/2026  
+**Atualizado em:** 26/12/2026

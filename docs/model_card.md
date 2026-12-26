@@ -105,7 +105,9 @@ Databricks e não altera os critérios nem o modelo candidato.
   Quartzo; 24 dos 90 casos reais não são sinalizados (todos quedas, ver abaixo).
 
 ## Registro e deploy (Requisitos 5 e 7)
-- Nome: `workspace.passos_magicos.risco_acompanhamento` · **Versão: 3** · Alias: **`@champion`**
+- Nome: `workspace.passos_magicos.risco_acompanhamento` · **Versão: 4** · Alias: **`@champion`**
+  (v2 e v3 vieram das execuções manuais dos notebooks; a v4, do Job `passos_magicos_treino`. Todas são o mesmo
+  modelo, `baseline_inde`, treinado nos mesmos dados.)
 - Tags da versão: `quality_gate`, `source_run_id`, `model`, `promotion_rule`.
 - Endpoint de Model Serving: **`passos-magicos-risco`** (CPU, Small, scale to zero), consumido pelo notebook 03
   e pelo cliente REST `scripts/client_rest.py`.

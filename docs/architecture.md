@@ -62,4 +62,4 @@ Base PEDE (xlsx) ──upload──▶ UC Volume  workspace.passos_magicos.raw
 - Unity Catalog: disponível (catálogo `workspace`)
 - Model Serving: confirmado; endpoint `passos-magicos-risco` criado pelo notebook 03 (CPU, sem GPU)
 - Compute: somente serverless
-- Jobs (serverless): treino sob demanda e monitoramento mensal, criados pelo notebook 00
+- Jobs (serverless): confirmados; treino sob demanda e monitoramento mensal, criados pelo notebook 00 e executados com sucesso
