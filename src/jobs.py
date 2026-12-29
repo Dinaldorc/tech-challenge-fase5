@@ -1,6 +1,7 @@
 """Definição dos Jobs da Databricks (Lakeflow Jobs), versionada no Git.
 
-* passos_magicos_treino: sob demanda. 01 dados/features -> 02 treino/gate -> 03 registro/deploy/inferência.
+* passos_magicos_treino: sob demanda. 01 dados/features -> 02 treino/gate -> 03 registro/deploy seguro.
+  Parâmetro simular_falha (nao/sim): força a reprovação do smoke test para demonstrar o rollback.
 * passos_magicos_monitoramento: mensal. 04 monitoramento; falha (e notifica) se um limite for ultrapassado.
 
 Não há re-treino automático: quando o monitoramento falha, uma pessoa avalia e dispara o Job de treino,
@@ -17,6 +18,8 @@ MONITORING_JOB = "passos_magicos_monitoramento"
 MONITORING_CRON = "0 0 8 1 * ?"
 TIMEZONE = "America/Sao_Paulo"
 TAGS = {"projeto": "passos_magicos", "datathon": "fase5"}
+# Parâmetro do Job de treino, repassado ao widget de mesmo nome do notebook 03
+TRAINING_PARAMETERS = [jobs.JobParameterDefinition(name="simular_falha", default="nao")]
 
 
 def notebooks_dir(repo_root: str) -> str:
@@ -50,7 +53,7 @@ def job_definitions(repo_root: str) -> dict[str, dict]:
         ),
         jobs.Task(
             task_key="t03_registro_deploy_inferencia",
-            description="Registro no UC, @champion se aprovado, endpoint, inferência e log",
+            description="Registro no UC; se aprovado: endpoint -> smoke test -> @champion (ou rollback)",
             depends_on=[jobs.TaskDependency(task_key="t02_treino_e_avaliacao")],
             notebook_task=_notebook(nb, "03_register_and_inference"),
             max_retries=0,  # uma nova tentativa registraria outra versão do modelo
@@ -69,7 +72,7 @@ def job_definitions(repo_root: str) -> dict[str, dict]:
         TRAINING_JOB: dict(
             name=TRAINING_JOB,
             description="Pipeline de treino sob demanda: dados -> features -> treino -> gate -> registro -> deploy.",
-            tasks=training_tasks, max_concurrent_runs=1, tags=TAGS,
+            tasks=training_tasks, max_concurrent_runs=1, tags=TAGS, parameters=TRAINING_PARAMETERS,
         ),
         MONITORING_JOB: dict(
             name=MONITORING_JOB,

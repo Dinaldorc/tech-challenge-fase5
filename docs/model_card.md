@@ -1,6 +1,8 @@
 # Model card — risco_acompanhamento
 
 > Resultados da execução oficial na Databricks (notebooks 01–03, commit `8aadc9d`), salvo indicação em contrário.
+> As seções de calibração, regras fixas, sensibilidade do gate e gênero vêm da execução **local** do notebook 02
+> calibrado (28/12/2026) e serão confirmadas na execução da versão 5 na Databricks.
 
 ## Objetivo
 Sinalizar estudantes que **talvez** precisem de acompanhamento adicional no próximo ciclo, para apoiar a
@@ -48,9 +50,9 @@ O notebook 01 compara quatro alvos possíveis (prevalência por ano de origem 20
 | Principal | **PR-AUC** | classe positiva rara (~11%): a ROC-AUC fica otimista; a PR-AUC mede o acerto justamente nos casos raros |
 | No limiar | Recall (≥ 0,60) | falso negativo é o erro mais caro: estudante que precisava de apoio não é sinalizado |
 | No limiar | Precisão (≥ 0,30) | limita falsos alarmes para não sobrecarregar a equipe |
-| Calibração | Brier (≤ 0,25) | a saída é uma probabilidade e precisa ser confiável |
+| Calibração | Brier (≤ 0,25) e curva de calibração | a saída é uma probabilidade e precisa ser confiável; o Brier tem de ficar abaixo do `baseline_prior` (0,116) |
 | Complementares | ROC-AUC, F1 | comparação geral |
-| Segmentos | métricas por fase e por trajetória (permanece / cai para Quartzo) | evitar que a média esconda erros relevantes |
+| Segmentos | métricas por fase, por trajetória (permanece / cai para Quartzo) e por gênero | evitar que a média esconda erros relevantes |
 
 ## Resultados no teste (origem 2024)
 | Modelo | Features | PR-AUC | ROC-AUC | Recall | Precisão | F1 | Brier |
@@ -59,6 +61,10 @@ O notebook 01 compara quatro alvos possíveis (prevalência por ano de origem 20
 | baseline_defasagem¹ | defasagem | 0,217 | 0,708 | 0,822 | 0,230 | 0,359 | 0,185 |
 | **baseline_inde (promovido)** | INDE | **0,554** | **0,876** | 0,733 | **0,418** | **0,532** | **0,123** |
 | cand_logreg_tend (escolhido na CV) | 19 features | 0,498 | 0,841 | **0,844** | 0,299 | 0,442 | 0,224 |
+
+Brier antes da calibração (versões 2–4). Com a calibração de Platt (seção própria), o Brier no teste passa a
+0,089 no baseline_inde e 0,096 no candidato (execução local); PR-AUC, ROC-AUC, recall e precisão não mudam,
+porque a calibração preserva a ordem dos estudantes.
 
 ¹ Recall, precisão e F1 do baseline_defasagem vêm da execução local; o limiar pode variar levemente na
 Databricks (ver limitações). As demais métricas não dependem do limiar e são idênticas nas duas execuções.
@@ -104,6 +110,92 @@ Databricks e não altera os critérios nem o modelo candidato.
 - Efeito no teste: 158 de 679 estudantes sinalizados (23%); 42 de cada 100 sinalizados de fato chegam a
   Quartzo; 24 dos 90 casos reais não são sinalizados (todos quedas, ver abaixo).
 
+## Calibração da probabilidade
+As versões 2–4 usavam `class_weight="balanced"`, que infla a probabilidade: a média prevista no teste era
+**0,31**, contra **0,133** de casos reais, e o Brier (0,123) ficava **pior que o do `baseline_prior`** (0,116).
+O sinal sim/não estava correto, mas o número "probabilidade" não podia ser lido como chance.
+
+Correção (`src/train.PlattCalibrator`, a partir da versão 5):
+- Calibração de Platt (logística sobre o logit da probabilidade) ajustada **só no treino**, com as
+  previsões fora do fold da validação cruzada agrupada por estudante. O teste não participa.
+- O limiar passa a ser escolhido na escala calibrada, com a mesma regra (recall ≥ 0,70 na CV). Como a
+  calibração é monotônica, os mesmos estudantes são sinalizados: o corte continua em INDE < 6,92.
+- O calibrador vai dentro do modelo registrado; o endpoint devolve a probabilidade calibrada.
+
+| | Média prevista no teste (real: 0,133) | Brier CV (treino) | Brier teste |
+|---|---|---|---|
+| Sem calibração | 0,31 | 0,171 | 0,123 |
+| Com calibração (local) | 0,085 | 0,079 | **0,089** |
+
+Curva de calibração no teste (5 faixas de 136 estudantes, da menor para a maior probabilidade):
+
+| Faixa | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| Prevista sem calibração | 0,056 | 0,127 | 0,225 | 0,414 | 0,730 |
+| Prevista com calibração | 0,010 | 0,022 | 0,039 | 0,082 | 0,273 |
+| Observada | 0,000 | 0,022 | 0,044 | 0,169 | 0,426 |
+
+Leitura: a calibração corrige o exagero. No risco mais alto ela ainda **subestima** (0,27 previsto contra
+0,43 observado na última faixa), coerente com a prevalência maior no teste (13,3%) que no treino (10,4%).
+
+| Faixa da saída | Estudantes no teste | Chegaram a Quartzo | Probabilidade média prevista |
+|---|---|---|---|
+| alta (≥ 0,30) | 43 | 65% | 0,48 |
+| média (limiar ≤ p < 0,30) | 118 | 32% | 0,16 |
+| baixa (não sinalizado) | 518 | 4,6% | 0,03 |
+
+A faixa "alta" concentra os casos mais certos: é a lista para começar quando a equipe não comporta todos os
+sinalizados. O monitoramento acompanha a diferença entre previsto e observado.
+
+## Comparação com regras fixas de INDE
+O modelo promovido usa só o INDE, então ele equivale a uma regra de corte. A pergunta da banca é justa:
+por que não usar uma regra simples? No teste (679 estudantes, 90 casos, 63 quedas):
+
+| Regra | Sinalizados | Recall | Precisão | Quedas antecipadas | Recall permanência |
+|---|---|---|---|---|---|
+| INDE < 6 (a própria definição de Quartzo) | 40 | 0,300 | 0,675 | 0/63 | 27/27 |
+| INDE < 6,5 | 75 | 0,467 | 0,560 | 15/63 | 27/27 |
+| **Modelo (corte aprendido no treino: INDE < 6,92)** | 161 | 0,733 | 0,410 | 39/63 | 27/27 |
+| INDE < 7 | 170 | 0,744 | 0,394 | 40/63 | 27/27 |
+
+Leitura:
+- "Quem já está em Quartzo" (INDE < 6) acerta muito, mas **não antecipa nenhuma queda**: só repete o presente.
+- O ganho do modelo não é uma fórmula sofisticada. É o **corte escolhido por dados e por uma regra de custo
+  fixada antes do treino** (recall ≥ 0,70 na CV), que fica perto de 7 e não no 6 oficial. Esse corte é o
+  que faz o sinal antecipar 39 das 63 quedas.
+- O pipeline ainda acrescenta o que a regra sozinha não tem: validação de entrada, probabilidade calibrada,
+  versionamento, gate, deploy com rollback e monitoramento. Se um modelo com mais informação passar no gate
+  em um ciclo futuro, ele substitui o corte sem mudar o processo.
+
+## Sensibilidade do quality gate
+O gate usa o teste (origem 2024) uma única vez. Como teste de robustez, a mesma regra v2 foi aplicada às
+métricas da **validação cruzada do treino** (só leitura, `sensibilidade_gate_cv.json`; não muda a decisão):
+
+| | Precisão na CV | Resultado |
+|---|---|---|
+| cand_logreg_tend | 0,296 | reprova (< 0,30) |
+| baseline_inde | 0,251 | reprova (< 0,30) |
+
+Na CV **nada seria promovido**. A causa é a prevalência: 10,4% no treino contra 13,3% no teste. Com menos
+casos, a mesma regra de limiar (recall ≥ 0,70) gera mais falsos alarmes por acerto. Leitura honesta: a
+promoção do `baseline_inde` depende do ano de teste estar na faixa de prevalência observada em 2024. O
+critério de precisão não foi alterado; o monitoramento mensal acompanha precisão e recall por trajetória
+assim que um novo ciclo tiver rótulo.
+
+## Equidade por gênero
+O gênero **não é feature** do modelo; é usado só para verificar se o erro se distribui de forma parecida.
+Os rótulos foram harmonizados entre anos (2022 usa Menina/Menino; 2023–2025, Feminino/Masculino). Teste
+(execução local):
+
+| Gênero | n | Prevalência | PR-AUC | Recall | Precisão | Brier |
+|---|---|---|---|---|---|---|
+| Feminino | 371 | 10,5% | 0,520 | 0,718 | 0,364 | 0,072 |
+| Masculino | 308 | 16,6% | 0,579 | 0,745 | 0,452 | 0,109 |
+
+Leitura: o recall é parecido (0,72 contra 0,75), ou seja, a chance de um caso real ser sinalizado não
+depende do gênero. A precisão é menor no grupo feminino porque a prevalência é menor (10,5% contra 16,6%):
+mais alarmes por acerto. Relatório agregado, sem identificação individual.
+
 ## Registro e deploy (Requisitos 5 e 7)
 - Nome: `workspace.passos_magicos.risco_acompanhamento` · **Versão: 4** · Alias: **`@champion`**
   (v2 e v3 vieram das execuções manuais dos notebooks; a v4, do Job `passos_magicos_treino`. Todas são o mesmo
@@ -114,8 +206,16 @@ Databricks e não altera os critérios nem o modelo candidato.
 - Assinatura de entrada: `inde` (double). Campos extras enviados pelo cliente são ignorados; nulos são aceitos.
 - Validação embutida no modelo: tipo numérico e faixa plausível (`config.FEATURE_RANGES`, INDE em [0, 10]).
   Entrada inválida retorna `status = erro` com a mensagem, sem derrubar as demais linhas.
-- Saída: `status`, `erros`, `probabilidade`, `sinal_apoio` (sim/não, pelo limiar), `faixa`
-  (baixa < 0,4 ≤ média < 0,7 ≤ alta), `limiar` e `aviso` de uso responsável.
+- Saída: `status`, `erros`, `probabilidade` (calibrada a partir da versão 5), `sinal_apoio` (sim/não, pelo
+  limiar), `faixa`, `limiar` e `aviso` de uso responsável. Faixas relativas ao limiar: **baixa** (não
+  sinalizado), **média** (sinalizado) e **alta** (sinalizado com risco estimado ≥ 0,30, cerca de 3 vezes a
+  prevalência do treino: prioridade dentro da lista). `config.FAIXA_ALTA`.
+- **Deploy seguro** (notebook 03, `src/deploy.py`): a versão aprovada no gate vai primeiro para o endpoint,
+  passa por um smoke test (versão servida, contrato de saída, entrada válida pontuada, entrada inválida
+  rejeitada) e só então recebe `@champion`; o champion anterior vira `@anterior`. Se o smoke test falhar, o
+  endpoint volta para o champion, a versão recebe as tags `deploy_status=rollback` e `rollback_motivo` e o
+  Job falha (notificação). O parâmetro `simular_falha=sim` do Job demonstra esse caminho.
+- **Rollback manual:** notebook 05 (alvo padrão `@anterior`, motivo obrigatório, mesmo smoke test).
 
 ## Análise de erros: quem permanece e quem cai para Quartzo
 Só avaliação (não muda o gate nem o modelo promovido). Números da execução oficial na Databricks (notebook 02).

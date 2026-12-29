@@ -28,15 +28,18 @@ for _mod in [m for m in sys.modules if m == "src" or m.startswith("src.")]:
     del sys.modules[_mod]
 
 import mlflow
+import numpy as np
 import pandas as pd
+import sklearn
 from mlflow.models import infer_signature
 
 from src import config
 from src.features import feature_columns, temporal_split
 from src.predict import RiscoAcompanhamentoModel
 from src.train import (
-    bootstrap_difference, bootstrap_metrics, build_models, choose_threshold, evaluate, oof_predictions,
-    operational_summary, promotion_decision, segment_report, trajectory_metrics, trajectory_report, used_features,
+    PlattCalibrator, bootstrap_difference, bootstrap_metrics, build_models, calibration_table, choose_threshold,
+    evaluate, inde_rule_comparison, learned_inde_cut, oof_predictions, operational_summary, promotion_decision,
+    segment_report, trajectory_metrics, trajectory_report, used_features,
 )
 
 mlflow.set_registry_uri("databricks-uc")
@@ -60,7 +63,13 @@ except Exception:
 
 # COMMAND ----------
 
-# MAGIC %md ## Validação cruzada no treino (baselines + candidatos)
+# MAGIC %md
+# MAGIC ## Validação cruzada no treino (baselines + candidatos)
+# MAGIC
+# MAGIC Para cada modelo: previsões out-of-fold (folds agrupados por estudante) → **calibração de Platt**
+# MAGIC ajustada nessas previsões → limiar escolhido na escala calibrada. A calibração preserva a ordem dos
+# MAGIC estudantes (não muda PR-AUC, ROC-AUC nem quem é sinalizado); ela corrige as probabilidades infladas
+# MAGIC pelo `class_weight="balanced"`.
 
 # COMMAND ----------
 
@@ -70,14 +79,18 @@ with mlflow.start_run(run_name="comparacao_modelos") as parent:
     mlflow.log_dict(config.QUALITY_GATE, "quality_gate_criteria.json")
     for name, model in build_models(features).items():
         with mlflow.start_run(run_name=name, nested=True) as run:
-            oof = oof_predictions(model, X_tr, y_tr, g_tr)
+            oof_raw = oof_predictions(model, X_tr, y_tr, g_tr)
+            calibrator = PlattCalibrator().fit(oof_raw, y_tr)
+            oof = calibrator.transform(oof_raw)
             thr = choose_threshold(y_tr, oof)
             cv_metrics = evaluate(y_tr, oof, thr)
             mlflow.log_params({"model": name, "n_features": len(features), **{
                 k: v for k, v in model.named_steps["clf"].get_params().items() if isinstance(v, (int, float, str))
             }})
             mlflow.log_metrics({f"cv_{k}": v for k, v in cv_metrics.items()})
-            results[name] = {"run_id": run.info.run_id, "cv": cv_metrics, "threshold": thr}
+            mlflow.log_metric("cv_brier_sem_calibracao", evaluate(y_tr, oof_raw, 0.5)["brier"])
+            results[name] = {"run_id": run.info.run_id, "cv": cv_metrics, "threshold": thr,
+                             "calibrator": calibrator}
 
 cv_table = pd.DataFrame({k: v["cv"] for k, v in results.items()}).T.sort_values("pr_auc", ascending=False)
 display(cv_table.reset_index(names="modelo"))
@@ -101,11 +114,16 @@ print("Candidato escolhido na CV do treino:", best_cand)
 models = build_models(features)
 test_metrics = {}
 fitted = {}
+
+
+def test_proba(name: str):
+    """Probabilidade calibrada no teste (calibrador ajustado só no treino)."""
+    return results[name]["calibrator"].transform(fitted[name].predict_proba(X_te)[:, 1])
+
+
 for name in baselines + [best_cand]:
-    m = models[name].fit(X_tr, y_tr)
-    fitted[name] = m
-    proba = m.predict_proba(X_te)[:, 1]
-    test_metrics[name] = evaluate(y_te, proba, results[name]["threshold"])
+    fitted[name] = models[name].fit(X_tr, y_tr)
+    test_metrics[name] = evaluate(y_te, test_proba(name), results[name]["threshold"])
 
 display(pd.DataFrame(test_metrics).T.reset_index(names="modelo"))
 decision = promotion_decision(test_metrics, best_cand)
@@ -117,6 +135,12 @@ for name, checks in decision["fallback_checks"].items():
     display(pd.DataFrame(checks))
 print("MODELO PROMOVIDO:", decision["promoted"], "|", decision["rule"])
 
+# Sensibilidade (só relato, não muda a decisão acima): o mesmo gate aplicado às previsões out-of-fold do
+# treino, sem usar o teste. A precisão depende da prevalência (treino ~10%, teste ~13%).
+cv_decision = promotion_decision({n: results[n]["cv"] for n in baselines + [best_cand]}, best_cand)
+print("Sensibilidade — gate na CV do treino:", cv_decision["promoted"], "|", cv_decision["rule"])
+display(pd.DataFrame(cv_decision["checks"]))
+
 # COMMAND ----------
 
 # MAGIC %md ## Análise de erros por fase (modelo promovido)
@@ -126,9 +150,35 @@ print("MODELO PROMOVIDO:", decision["promoted"], "|", decision["rule"])
 final_name = decision["promoted"] or best_cand
 final_model = fitted[final_name]
 final_threshold = results[final_name]["threshold"]
-final_proba = final_model.predict_proba(X_te)[:, 1]
+final_proba = test_proba(final_name)
 seg = segment_report(test, y_te, final_proba, final_threshold, "fase")
 display(seg)
+# Equidade: mesmas métricas por gênero (atributo sensível NÃO é feature; usado só nesta verificação agregada)
+seg_genero = segment_report(test, y_te, final_proba, final_threshold, "genero") if "genero" in test else None
+if seg_genero is not None:
+    display(seg_genero)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Calibração e comparação com regras fixas de INDE
+# MAGIC
+# MAGIC * Calibração: probabilidade média prevista x taxa observada por quintil, antes e depois de Platt.
+# MAGIC * Regras fixas: o que a equipe faria sem modelo (sinalizar quem tem INDE abaixo de um corte). Comparação
+# MAGIC   descritiva no teste; o corte aprendido é o INDE em que a probabilidade calibrada cruza o limiar
+# MAGIC   (escolhido só no treino).
+
+# COMMAND ----------
+
+calib_before = calibration_table(y_te, fitted[final_name].predict_proba(X_te)[:, 1]).assign(etapa="sem calibração")
+calib_after = calibration_table(y_te, final_proba).assign(etapa="com calibração (Platt)")
+calib = pd.concat([calib_before, calib_after], ignore_index=True)
+display(calib)
+
+cut = learned_inde_cut(fitted[final_name], results[final_name]["calibrator"], final_threshold, features)
+rules = inde_rule_comparison(test, y_te, [6.0, 6.5, 7.0], learned_cut=cut)
+print("Corte de INDE equivalente ao modelo promovido:", None if cut is None else round(cut, 2))
+display(rules)
 
 # COMMAND ----------
 
@@ -151,15 +201,14 @@ display(seg)
 
 traj_compare = sorted({final_name, best_cand, decision["best_baseline"]})
 traj_metrics = pd.DataFrame({
-    n: trajectory_metrics(test["pedra"], y_te, fitted[n].predict_proba(X_te)[:, 1], results[n]["threshold"])
+    n: trajectory_metrics(test["pedra"], y_te, test_proba(n), results[n]["threshold"])
     for n in traj_compare
 }).T
 display(traj_metrics.reset_index(names="modelo"))
 
 traj_reports = {}
 for n in traj_compare:
-    p = fitted[n].predict_proba(X_te)[:, 1]
-    traj_reports[n] = trajectory_report(test["pedra"], y_te, p, results[n]["threshold"])
+    traj_reports[n] = trajectory_report(test["pedra"], y_te, test_proba(n), results[n]["threshold"])
     print(f"Trajetórias — {n}:")
     display(traj_reports[n])
 
@@ -172,7 +221,7 @@ display(ci_final)
 diff_vs = {}
 for n in traj_compare:
     if n != final_name:
-        diff_vs[n] = bootstrap_difference(y_te, fitted[n].predict_proba(X_te)[:, 1], final_proba)
+        diff_vs[n] = bootstrap_difference(y_te, test_proba(n), final_proba)
         print(f"PR-AUC({n}) - PR-AUC({final_name}):", {k: round(v, 3) for k, v in diff_vs[n].items()})
 
 ops = operational_summary(test["pedra"], y_te, final_proba, final_threshold)
@@ -190,7 +239,8 @@ print(json.dumps(ops, indent=2, ensure_ascii=False))
 # COMMAND ----------
 
 final_features = used_features(final_model)
-wrapper = RiscoAcompanhamentoModel(final_model, final_features, final_threshold)
+wrapper = RiscoAcompanhamentoModel(final_model, final_features, final_threshold,
+                                   calibrator=results[final_name]["calibrator"])
 example = X_te[final_features].head(5)
 signature = infer_signature(example, wrapper.predict(None, example))
 passed = decision["promoted"] is not None
@@ -200,6 +250,12 @@ with mlflow.start_run(run_id=results[final_name]["run_id"]):
     best_base = decision["best_baseline"]
     mlflow.log_metrics({f"test_baseline_{k}": v for k, v in test_metrics[best_base].items()})
     mlflow.log_table(seg, "segment_report_fase.json")
+    if seg_genero is not None:
+        mlflow.log_table(seg_genero, "segment_report_genero.json")
+    mlflow.log_table(calib, "calibracao.json")
+    mlflow.log_table(rules, "regras_fixas_inde.json")
+    mlflow.log_dict({"promovido_na_cv": cv_decision["promoted"], "regra": cv_decision["rule"],
+                     "checks": cv_decision["checks"]}, "sensibilidade_gate_cv.json")
     mlflow.log_metrics({f"test_{k}": v for k, v in traj_metrics.loc[final_name].items()})
     for n, rep in traj_reports.items():
         mlflow.log_table(rep, f"trajetorias_{n}.json")
@@ -217,7 +273,9 @@ with mlflow.start_run(run_id=results[final_name]["run_id"]):
         signature=signature,
         input_example=example,
         code_paths=[os.path.join(repo_root, "src")],
-        pip_requirements=["mlflow", "scikit-learn", "pandas", "numpy"],
+        # versões do ambiente de treino: o endpoint instala as mesmas e desserializa o modelo sem surpresa
+        pip_requirements=[f"mlflow=={mlflow.__version__}", f"scikit-learn=={sklearn.__version__}",
+                          f"pandas=={pd.__version__}", f"numpy=={np.__version__}"],
     )
     # gravado depois do log_model para levar o identificador do modelo (models:/m-...) ao notebook 03
     mlflow.log_dict({**decision, "passed": passed, "model": final_name, "model_uri": info.model_uri,
@@ -226,7 +284,12 @@ with mlflow.start_run(run_id=results[final_name]["run_id"]):
 handoff = {"run_id": results[final_name]["run_id"], "model_uri": info.model_uri, "passed": passed,
            "model": final_name, "rule": decision["rule"], "features": final_features}
 print(json.dumps(handoff, indent=2, ensure_ascii=False))
-# O notebook 03 localiza este run pela tag `quality_gate` no experimento.
+# No Job, o run_id vai direto para a tarefa t03 (task values). Fora do Job, o notebook 03 localiza
+# o run mais recente com a tag `quality_gate`.
+try:
+    dbutils.jobs.taskValues.set(key="run_id", value=results[final_name]["run_id"])
+except Exception as e:
+    print("task values indisponíveis fora de um Job:", type(e).__name__)
 
 # COMMAND ----------
 

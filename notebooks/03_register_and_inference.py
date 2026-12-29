@@ -4,20 +4,22 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # 03 — Registro, deploy, inferência e monitoramento
+# MAGIC # 03 — Registro, deploy seguro, inferência e monitoramento
 # MAGIC
-# MAGIC 1. Localiza o run mais recente do notebook 02 e lê o resultado do quality gate.
-# MAGIC 2. Registra o modelo no Unity Catalog e só atribui o alias `champion` se o gate passou.
-# MAGIC 3. Cria/atualiza o endpoint de Model Serving (se disponível no workspace).
-# MAGIC 4. Inferência com entrada válida e inválida — via endpoint ou, se indisponível, via `pyfunc` (fallback documentado).
+# MAGIC 1. Lê o run do notebook 02 (task value `run_id` no Job; fora do Job, o run mais recente) e o quality gate.
+# MAGIC 2. Registra a versão no Unity Catalog, com tags de origem.
+# MAGIC 3. **Deploy seguro** (só se o gate passou): a nova versão vai para o endpoint → smoke test →
+# MAGIC    só então `@anterior` ← champion atual e `@champion` ← nova versão. Se o smoke test falhar, o endpoint
+# MAGIC    volta para o champion, a versão recebe as tags `deploy_status=rollback` e `rollback_motivo` e o Job falha.
+# MAGIC    O parâmetro `simular_falha=sim` força essa falha, para demonstrar o rollback.
+# MAGIC 4. Inferência com entrada válida e inválida no endpoint (fallback `pyfunc` documentado se não houver endpoint).
 # MAGIC 5. Registra as previsões em `inference_log` e calcula drift (PSI).
 
 # COMMAND ----------
 
-import json
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 repo_root = os.path.abspath(os.path.join(os.getcwd(), ".."))
 if repo_root not in sys.path:
@@ -32,11 +34,17 @@ import pandas as pd
 from mlflow import MlflowClient
 
 from src import config
+from src.deploy import (deploy_version, enable_inference_table, endpoint_smoke, query_endpoint,
+                        safe_deploy, served_versions)
 from src.features import temporal_split
 from src.monitoring import drift_report
 
 mlflow.set_registry_uri("databricks-uc")
 client = MlflowClient()
+
+dbutils.widgets.dropdown("simular_falha", "nao", ["nao", "sim"], "Simular falha no smoke test")
+SIMULAR_FALHA = dbutils.widgets.get("simular_falha") == "sim"
+print("simular_falha:", SIMULAR_FALHA)
 
 # COMMAND ----------
 
@@ -44,17 +52,26 @@ client = MlflowClient()
 
 # COMMAND ----------
 
-exp = mlflow.get_experiment_by_name(config.EXPERIMENT_NAME)
-runs = mlflow.search_runs([exp.experiment_id], filter_string="tags.quality_gate != ''",
-                          order_by=["start_time DESC"], max_results=1)
-run_id = runs.iloc[0]["run_id"]
+# No Job, o notebook 02 publica o run_id do modelo final (task value); assim o 03 usa exatamente o run
+# daquela execução. Rodando o notebook sozinho, cai na busca pelo run mais recente com quality gate.
+try:
+    run_id = dbutils.jobs.taskValues.get(taskKey="t02_treino_e_avaliacao", key="run_id",
+                                         default="", debugValue="")
+except Exception:
+    run_id = ""
+origem = "task value do Job"
+if not run_id:
+    exp = mlflow.get_experiment_by_name(config.EXPERIMENT_NAME)
+    runs = mlflow.search_runs([exp.experiment_id], filter_string="tags.quality_gate != ''",
+                              order_by=["start_time DESC"], max_results=1)
+    run_id, origem = runs.iloc[0]["run_id"], "run mais recente com quality gate"
 gate = mlflow.artifacts.load_dict(f"runs:/{run_id}/quality_gate_result.json")
-print("run_id:", run_id)
+print("run_id:", run_id, f"({origem})")
 display(pd.DataFrame(gate["checks"]))
 for name, checks in gate.get("fallback_checks", {}).items():
     print(f"Critérios absolutos — {name}:")
     display(pd.DataFrame(checks))
-print("Modelo:", gate.get("model"), "| Promovido:", "SIM" if gate["passed"] else "NÃO", "|", gate.get("rule"))
+print("Modelo:", gate.get("model"), "| Aprovado no gate:", "SIM" if gate["passed"] else "NÃO", "|", gate.get("rule"))
 
 # COMMAND ----------
 
@@ -65,50 +82,88 @@ print("Modelo:", gate.get("model"), "| Promovido:", "SIM" if gate["passed"] else
 # MLflow 3: o modelo tem identificador próprio (models:/m-...), gravado pelo notebook 02
 model_uri = gate.get("model_uri") or f"runs:/{run_id}/model"
 mv = mlflow.register_model(model_uri, config.MODEL_NAME)
-client.set_model_version_tag(config.MODEL_NAME, mv.version, "quality_gate", "passed" if gate["passed"] else "failed")
-client.set_model_version_tag(config.MODEL_NAME, mv.version, "source_run_id", run_id)
-client.set_model_version_tag(config.MODEL_NAME, mv.version, "model", str(gate.get("model")))
-client.set_model_version_tag(config.MODEL_NAME, mv.version, "promotion_rule", str(gate.get("rule")))
+new_version = str(mv.version)
+for key, value in {"quality_gate": "passed" if gate["passed"] else "failed", "source_run_id": run_id,
+                   "model": str(gate.get("model")), "promotion_rule": str(gate.get("rule"))}.items():
+    client.set_model_version_tag(config.MODEL_NAME, new_version, key, value)
 
-if gate["passed"]:
-    client.set_registered_model_alias(config.MODEL_NAME, config.CHAMPION_ALIAS, mv.version)
-    print(f"{config.MODEL_NAME} v{mv.version} promovido a @{config.CHAMPION_ALIAS}")
-else:
-    print(f"v{mv.version} registrada mas NÃO promovida (gate reprovado). @champion permanece onde estava.")
 
-champion = client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
-print("Versão champion:", champion.version)
+def alias_version(alias):
+    try:
+        return str(client.get_model_version_by_alias(config.MODEL_NAME, alias).version)
+    except Exception:
+        return None
+
+
+champion_before = alias_version(config.CHAMPION_ALIAS)
+print(f"Registrada v{new_version} | @champion atual: v{champion_before}")
 
 # COMMAND ----------
 
-# MAGIC %md ## 3. Deploy — Model Serving
+# MAGIC %md ## 3. Deploy seguro — endpoint → smoke test → @champion (ou rollback)
 
 # COMMAND ----------
 
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.service.serving import EndpointCoreConfigInput, ServedEntityInput
 
 w = WorkspaceClient()
-served = ServedEntityInput(entity_name=config.MODEL_NAME, entity_version=champion.version,
-                           workload_size="Small", scale_to_zero_enabled=True)
-SERVING_OK = False
+gold = spark.table(config.TABLE_FEATURES).toPandas()
+features = mlflow.models.get_model_info(f"models:/{config.MODEL_NAME}/{new_version}").signature.inputs.input_names()
+_, test = temporal_split(gold)
+
+# Exemplos reais do teste (só as features, sem identificador): um com INDE baixo, para a demonstração
+# mostrar um caso sinalizado, e dois com INDE mais alto; e uma linha inválida (INDE fora de [0, 10])
+low = test[test["inde"] < 6.0].head(1)
+high = test[test["inde"] >= 6.0].head(2)
+valid_rows = pd.concat([low, high])[features].astype(float).reset_index(drop=True)
+invalid_rows = pd.DataFrame([{**valid_rows.iloc[0].to_dict(), "inde": 42.0}])
+
+
+def set_alias(alias, version):
+    client.set_registered_model_alias(config.MODEL_NAME, alias, version)
+    print(f"@{alias} -> v{version}")
+
+
+def tag(version, key, value):
+    client.set_model_version_tag(config.MODEL_NAME, version, key, value)
+
+
+def deploy(version):
+    print(f"Endpoint {config.SERVING_ENDPOINT_NAME}: servindo v{version} (pode levar alguns minutos)...")
+    deploy_version(w, config.SERVING_ENDPOINT_NAME, config.MODEL_NAME, version)
+
+
+if gate["passed"]:
+    result = safe_deploy(new_version, champion_before, deploy=deploy,
+                         smoke=endpoint_smoke(w, config.SERVING_ENDPOINT_NAME, valid_rows, invalid_rows,
+                                              simulate_failure=SIMULAR_FALHA),
+                         set_alias=set_alias, tag=tag)
+    if result.checks:
+        display(pd.DataFrame(result.checks))
+    print("Resultado do deploy:", result.status, "| @champion:", f"v{result.champion_after}",
+          "| motivo:" if result.reason else "", result.reason)
+    if result.status == "rollback":
+        raise RuntimeError(
+            f"Smoke test reprovou a v{new_version} ({result.reason}). Endpoint revertido para "
+            f"v{result.champion_before}; @champion não mudou. Veja as tags da versão no Unity Catalog.")
+else:
+    tag(new_version, "deploy_status", "nao_promovido")
+    print(f"v{new_version} registrada mas NÃO promovida (gate reprovado). @champion e endpoint não mudam.")
+
+champion = client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
+anterior = alias_version(config.PREVIOUS_ALIAS)
+print(f"@champion: v{champion.version} | @anterior: v{anterior}")
+
 try:
-    existing = [e.name for e in w.serving_endpoints.list()]
-    if config.SERVING_ENDPOINT_NAME in existing:
-        w.serving_endpoints.update_config_and_wait(name=config.SERVING_ENDPOINT_NAME, served_entities=[served],
-                                                   timeout=timedelta(minutes=40))
-    else:
-        # a criação do endpoint costuma levar de 10 a 20 minutos
-        w.serving_endpoints.create_and_wait(
-            name=config.SERVING_ENDPOINT_NAME,
-            config=EndpointCoreConfigInput(name=config.SERVING_ENDPOINT_NAME, served_entities=[served]),
-            timeout=timedelta(minutes=40),
-        )
-    SERVING_OK = True
-    print("Endpoint pronto:", config.SERVING_ENDPOINT_NAME)
+    SERVING_OK = served_versions(w, config.SERVING_ENDPOINT_NAME) == [str(champion.version)]
 except Exception as e:
-    print("Não foi possível usar o Model Serving — usando fallback pyfunc (não é deploy em endpoint).")
-    print("Motivo:", type(e).__name__, e)
+    SERVING_OK = False
+    print("Endpoint indisponível — inferência via fallback pyfunc (não é deploy em endpoint).", type(e).__name__, e)
+print("Endpoint servindo o champion:", SERVING_OK)
+if SERVING_OK:
+    # grava também as chamadas externas (cliente REST), lidas pelo notebook 04
+    print(enable_inference_table(w, config.SERVING_ENDPOINT_NAME, config.CATALOG, config.SCHEMA,
+                                 config.INFERENCE_TABLE_PREFIX))
 
 # COMMAND ----------
 
@@ -116,32 +171,24 @@ except Exception as e:
 
 # COMMAND ----------
 
-gold = spark.table(config.TABLE_FEATURES).toPandas()
+# a demonstração usa as features do @champion (pode ser outra versão, se o gate reprovou a nova)
 features = mlflow.models.get_model_info(f"models:/{config.MODEL_NAME}@{config.CHAMPION_ALIAS}") \
     .signature.inputs.input_names()
-_, test = temporal_split(gold)
-
-# Exemplos reais do teste (só as features, sem identificador): um com INDE baixo, para a demonstração
-# mostrar um caso sinalizado, e dois com INDE mais alto
-low = test[test["inde"] < 6.0].head(1)
-high = test[test["inde"] >= 6.0].head(2)
-valid_rows = pd.concat([low, high])[features].astype(float).reset_index(drop=True)
-invalid_rows = pd.DataFrame([{**valid_rows.iloc[0].to_dict(), "inde": 42.0}])  # fora da faixa [0, 10]
-payload = pd.concat([valid_rows, invalid_rows], ignore_index=True)
+demo = pd.concat([low, high])[features].astype(float).reset_index(drop=True)
+payload = pd.concat([demo, pd.DataFrame([{**demo.iloc[0].to_dict(), "inde": 42.0}])], ignore_index=True)
 display(payload)
 
 
 def score(df: pd.DataFrame) -> pd.DataFrame:
     if SERVING_OK:
-        resp = w.serving_endpoints.query(name=config.SERVING_ENDPOINT_NAME,
-                                         dataframe_records=json.loads(df.to_json(orient="records")))
-        return pd.DataFrame(resp.predictions)
+        # client_request_id separa a demonstração das chamadas externas na tabela de inferência
+        return query_endpoint(w, config.SERVING_ENDPOINT_NAME, df, request_id="demo_nb03")
     model = mlflow.pyfunc.load_model(f"models:/{config.MODEL_NAME}@{config.CHAMPION_ALIAS}")
     return model.predict(df)
 
 
-result = score(payload)
-display(pd.concat([payload, result], axis=1))
+preds = score(payload)
+display(pd.concat([payload, preds], axis=1))
 
 # COMMAND ----------
 
@@ -149,7 +196,7 @@ display(pd.concat([payload, result], axis=1))
 
 # COMMAND ----------
 
-log = pd.concat([payload, result], axis=1)
+log = pd.concat([payload, preds], axis=1)
 log["model_version"] = str(champion.version)
 log["canal"] = "endpoint" if SERVING_OK else "pyfunc_fallback"
 log["ts"] = datetime.now(timezone.utc).isoformat()
@@ -159,5 +206,5 @@ for col in ["status", "erros", "sinal_apoio", "faixa", "aviso"]:
 spark.createDataFrame(log) \
     .write.mode("append").option("mergeSchema", "true").saveAsTable(config.TABLE_INFERENCE_LOG)
 
-train, test = temporal_split(gold)
+train, _ = temporal_split(gold)
 display(drift_report(train, test, features))

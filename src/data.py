@@ -114,6 +114,14 @@ def normalize_pedra(series: pd.Series) -> pd.Series:
     return s.where(s.isin(PEDRAS))
 
 
+GENERO_MAP = {"menina": "Feminino", "feminino": "Feminino", "menino": "Masculino", "masculino": "Masculino"}
+
+
+def normalize_genero(series: pd.Series) -> pd.Series:
+    """2022 usa 'Menina'/'Menino'; 2023-2025 usam 'Feminino'/'Masculino'. Outros valores -> nulo."""
+    return series.map(lambda v: None if pd.isna(v) else GENERO_MAP.get(str(v).strip().lower()))
+
+
 def harmonize_fase_scale(df: pd.DataFrame, mapping: dict[int, int]) -> pd.DataFrame:
     """Converte fase e fase ideal para a escala anterior e recalcula a defasagem.
 
@@ -176,6 +184,8 @@ def standardize_year(df: pd.DataFrame, year: int) -> pd.DataFrame:
 
     if "pedra" in out.columns:
         out["pedra"] = normalize_pedra(out["pedra"])
+    if "genero" in out.columns:
+        out["genero"] = normalize_genero(out["genero"])
     if CASA_MAGICA_COL not in out.columns:
         out[CASA_MAGICA_COL] = False
 

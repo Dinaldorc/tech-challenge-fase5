@@ -95,3 +95,29 @@ def test_definicao_dos_jobs():
     for spec in defs.values():
         assert spec["max_concurrent_runs"] == 1
         assert all(t.new_cluster is None and t.existing_cluster_id is None for t in spec["tasks"])  # serverless
+
+
+def test_tabela_de_inferencia_do_endpoint():
+    import json as _json
+
+    from src.monitoring import parse_payload_table
+
+    pred = lambda s, f: {"status": s, "sinal_apoio": f, "faixa": "media", "probabilidade": 0.2}  # noqa: E731
+    payload = pd.DataFrame([
+        {"client_request_id": None, "request_time": "2027-01-05T10:00:00Z", "status_code": 200,
+         "request": _json.dumps({"dataframe_records": [{"inde": 5.4}, {"inde": 42}]}),
+         "response": _json.dumps({"predictions": [pred("ok", "sim"), pred("erro", None)]})},
+        {"client_request_id": "smoke_test", "request_time": "2027-01-05T10:01:00Z", "status_code": 200,
+         "request": _json.dumps({"dataframe_records": [{"inde": 7.0}]}),
+         "response": _json.dumps({"predictions": [pred("ok", "nao")]})},
+        {"client_request_id": "app", "request_time": "2027-01-05T10:02:00Z", "status_code": 200,
+         "request": _json.dumps({"dataframe_split": {"columns": ["inde"], "data": [[8.1]]}}),
+         "response": _json.dumps({"predictions": [pred("ok", "nao")]})},
+        {"client_request_id": None, "request_time": "2027-01-05T10:03:00Z", "status_code": 503,
+         "request": "{}", "response": None},
+    ])
+    out = parse_payload_table(payload, ("smoke_test", "demo_nb03"), ["inde"])
+    assert out["status"].tolist() == ["ok", "erro", "ok", "falha_http"]
+    assert out["inde"].tolist()[:3] == [5.4, 42.0, 8.1]
+    assert (out["canal"] == "endpoint_externo").all()
+    assert len(recent_window(out, 30, pd.Timestamp("2027-01-10", tz="UTC"))) == 4

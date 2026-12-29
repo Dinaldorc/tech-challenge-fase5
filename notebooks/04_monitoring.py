@@ -37,7 +37,8 @@ from mlflow import MlflowClient
 
 from src import config
 from src.features import temporal_split
-from src.monitoring import failed_checks, inference_log_checks, performance_checks, recent_window
+from src.monitoring import (failed_checks, inference_log_checks, parse_payload_table, performance_checks,
+                            recent_window)
 from src.train import evaluate, trajectory_metrics
 
 mlflow.set_registry_uri("databricks-uc")
@@ -92,6 +93,16 @@ try:
 except Exception as e:  # tabela ainda não criada (notebook 03 nunca rodou)
     print("inference_log indisponível:", type(e).__name__)
     log = pd.DataFrame(columns=["ts", "status", "sinal_apoio", *features])
+
+# Chamadas externas ao endpoint (cliente REST), da tabela de inferência do AI Gateway, se ativa.
+# As chamadas dos notebooks (smoke test, demonstração) são filtradas pelo client_request_id.
+try:
+    externas = parse_payload_table(spark.table(config.TABLE_ENDPOINT_PAYLOAD).toPandas(),
+                                   config.INTERNAL_REQUEST_IDS, features)
+    print(f"Chamadas externas na tabela de inferência: {len(externas)}")
+    log = pd.concat([log, externas], ignore_index=True)
+except Exception as e:
+    print("Tabela de inferência do endpoint indisponível (só o inference_log entra):", type(e).__name__)
 
 window = recent_window(log, crit["janela_dias"], now)
 print(f"Chamadas nos últimos {crit['janela_dias']} dias: {len(window)} (total no log: {len(log)})")

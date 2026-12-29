@@ -97,6 +97,48 @@ def oof_predictions(model: Pipeline, X: pd.DataFrame, y: pd.Series, groups: pd.S
     return oof
 
 
+class PlattCalibrator:
+    """Calibração de Platt ajustada nas probabilidades out-of-fold do treino.
+
+    Os modelos usam class_weight="balanced", que infla as probabilidades (no teste, média prevista de 31%
+    para uma taxa real de 13%). A calibração é uma função logística crescente do logit da probabilidade
+    original: preserva a ordem dos estudantes (PR-AUC, ROC-AUC e quem é sinalizado não mudam) e torna o
+    valor interpretável como probabilidade. Ajustada só com dados do treino (previsões out-of-fold).
+    """
+
+    def __init__(self):
+        self.model_ = None
+
+    @staticmethod
+    def _logit(p):
+        p = np.clip(np.asarray(p, dtype=float), 1e-6, 1 - 1e-6)
+        return np.log(p / (1 - p)).reshape(-1, 1)
+
+    def fit(self, proba, y):
+        y = np.asarray(y).astype(int)
+        z = self._logit(proba)
+        if np.ptp(z) < 1e-9 or len(np.unique(y)) < 2:  # entrada constante (ex.: baseline_prior)
+            self.model_ = float(np.clip(y.mean(), 1e-6, 1 - 1e-6))
+            return self
+        self.model_ = LogisticRegression(C=1e6, max_iter=1000).fit(z, y)
+        if self.model_.coef_[0, 0] <= 0:  # nunca inverter a ordem do modelo original
+            self.model_ = float(np.clip(y.mean(), 1e-6, 1 - 1e-6))
+        return self
+
+    def transform(self, proba):
+        if isinstance(self.model_, float):
+            return np.full(len(np.asarray(proba)), self.model_)
+        return self.model_.predict_proba(self._logit(proba))[:, 1]
+
+
+def calibration_table(y_true, proba, n_bins: int = 5) -> pd.DataFrame:
+    """Probabilidade média prevista x taxa observada por faixa (quantis da previsão)."""
+    df = pd.DataFrame({"y": np.asarray(y_true), "p": np.asarray(proba)})
+    df["faixa"] = pd.qcut(df["p"].rank(method="first"), q=n_bins, labels=False)
+    g = df.groupby("faixa").agg(n=("y", "size"), prevista=("p", "mean"), observada=("y", "mean"))
+    return g.reset_index(drop=True)
+
+
 def choose_threshold(y_true, proba, target_recall: float = config.TARGET_RECALL_FOR_THRESHOLD) -> float:
     """Maior limiar que ainda garante o recall-alvo (prioriza não perder quem precisa de apoio)."""
     precision, recall, thresholds = precision_recall_curve(y_true, proba)
@@ -346,3 +388,48 @@ def operational_summary(pedra_t, y_true, proba, threshold: float) -> dict[str, f
         "quedas_sinalizadas": int((falls & flagged).sum()),
         "quedas_nao_sinalizadas": int((falls & ~flagged).sum()),
     }
+
+
+# ---------------------------------------------------------------------------
+# Comparação com regras fixas de INDE (o que a equipe faria sem modelo)
+# ---------------------------------------------------------------------------
+def learned_inde_cut(model, calibrator, threshold: float, all_features: list[str]) -> float | None:
+    """INDE abaixo do qual o modelo sinaliza, se ele usar só o INDE (logística univariada = corte no INDE).
+
+    Retorna None para modelos com mais de uma feature (não existe um corte único).
+    """
+    if used_features(model) != ["inde"]:
+        return None
+    grid = np.round(np.arange(0.0, 10.0005, 0.005), 3)
+    X = pd.DataFrame({c: np.nan for c in all_features}, index=range(len(grid)))
+    X["inde"] = grid
+    p = model.predict_proba(X[all_features])[:, 1]
+    if calibrator is not None:
+        p = calibrator.transform(p)
+    flagged = p >= threshold
+    if flagged.all() or not flagged.any():
+        return None
+    return float(grid[np.argmax(~flagged)])  # primeiro INDE (crescente) que deixa de ser sinalizado
+
+
+def inde_rule_comparison(df: pd.DataFrame, y_true, cuts: list[float], learned_cut: float | None = None) -> pd.DataFrame:
+    """Sinalizar quem tem INDE < corte: volume, recall, precisão e recall por trajetória."""
+    y = np.asarray(y_true).astype(int)
+    traj = trajectory_labels(df["pedra"], y).to_numpy()
+    rules = [(f"INDE < {c:g}", c) for c in cuts]
+    if learned_cut is not None:
+        rules.append((f"modelo (corte aprendido no treino: INDE < {learned_cut:.2f})", learned_cut))
+    rows = []
+    for nome, c in sorted(rules, key=lambda r: r[1]):
+        flag = (df["inde"] < c).to_numpy()
+        tp = int((flag & (y == 1)).sum())
+        falls, stays = traj == "cai_para_quartzo", traj == "permanece_quartzo"
+        rows.append({
+            "regra": nome, "sinalizados": int(flag.sum()),
+            "recall": tp / y.sum() if y.sum() else float("nan"),
+            "precisao": tp / flag.sum() if flag.sum() else float("nan"),
+            "quedas_antecipadas": f"{int((flag & falls).sum())}/{int(falls.sum())}",
+            "recall_queda": float((flag & falls).sum() / falls.sum()) if falls.any() else float("nan"),
+            "recall_permanece": float((flag & stays).sum() / stays.sum()) if stays.any() else float("nan"),
+        })
+    return pd.DataFrame(rows)

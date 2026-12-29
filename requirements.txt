@@ -1,9 +1,11 @@
-# Ambiente local (VS Code) e notebooks Databricks serverless
-mlflow>=2.16
-scikit-learn>=1.4
-pandas>=2.0
-numpy>=1.26
-openpyxl>=3.1
-databricks-sdk>=0.30
-requests>=2.31
-pytest>=8.0
+# Ambiente local (VS Code) e CI (GitHub Actions). Versões fixas = as dos testes que passam.
+# Nos notebooks Databricks vale o ambiente serverless (environment_version 6); o modelo logado
+# registra as versões do próprio ambiente de treino (ver notebook 02).
+mlflow==3.18.0
+scikit-learn==1.9.1
+pandas==3.1.1
+numpy==2.5.4
+openpyxl==3.1.5
+databricks-sdk==0.166.0
+requests==2.34.2
+pytest==9.2.0

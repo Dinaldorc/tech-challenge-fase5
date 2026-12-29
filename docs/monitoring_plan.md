@@ -6,12 +6,32 @@ conclusiva ultrapassar o limite, o Job **falha e notifica** (notificação confi
 Verificações baseadas no log com menos de 30 chamadas na janela de 30 dias ficam como
 `amostra_insuficiente`, não como alerta.
 
+## Periodicidade
+| Frequência | O quê | Onde | Ação se falhar |
+|---|---|---|---|
+| A cada deploy | smoke test no endpoint: versão servida, contrato de saída, entrada válida e inválida | notebook 03 (Job de treino) | rollback automático do endpoint para o `@champion`; Job falha e notifica |
+| Contínua | latência, taxa de erro e volume do endpoint | métricas do Model Serving | investigar o endpoint ou o cliente |
+| Mensal (dia 1, 8h) | operação e drift do log (30 dias); desempenho do `@champion` no ano mais recente com rótulo | Job `passos_magicos_monitoramento` (notebook 04) | Job falha e notifica; uma pessoa decide re-treino ou rollback (notebook 05) |
+| Anual (nova base PEDE) | novo ano com rótulo: desempenho real por trajetória; re-treino pelo Job de treino, que passa de novo pelo gate | notebooks 01–03 | sem aprovação no gate, o `@champion` não muda |
+| Sob demanda | rollback manual | notebook 05 | — |
+
+O ciclo do problema é anual (o rótulo só existe no fechamento do ano seguinte). Por isso o desempenho real
+muda uma vez por ano; o monitoramento mensal cobre o que muda antes disso: uso do endpoint, rejeições e
+distribuição das entradas.
+
 ## Métricas operacionais
 | Sinal | Fonte | Limite / ação |
 |---|---|---|
 | Latência e taxa de erro do endpoint | Model Serving (métricas do endpoint) | erro > 5% → investigar |
-| % de entradas rejeitadas (`status = erro`) | `inference_log` (30 dias) | > 10% → falha; revisar integração do cliente |
+| % de entradas rejeitadas (`status = erro`) | `inference_log` + tabela de inferência do endpoint (30 dias) | > 10% → falha; revisar integração do cliente |
 | Volume de chamadas por dia | `inference_log` | queda abrupta → verificar consumidor |
+
+**Fontes do log.** O `inference_log` guarda as chamadas feitas pelos notebooks. As chamadas externas (cliente
+REST, outras aplicações) entram pela **tabela de inferência do AI Gateway**
+(`workspace.passos_magicos.endpoint_risco_payload`), que o notebook 03 tenta ativar no endpoint. O notebook 04
+lê essa tabela e descarta as chamadas internas pelo `client_request_id` (`smoke_test`, `demo_nb03`), para
+não contar duas vezes. Se o recurso não estiver disponível no workspace, o notebook 04 segue só com o
+`inference_log` e registra a limitação.
 
 ## Qualidade dos dados de entrada / drift
 | Sinal | Como | Limite |
@@ -49,7 +69,17 @@ Resultado: **monitoramento aprovado**. As verificações do log só passam a val
 - Reavaliar/re-treinar se a PR-AUC cair abaixo de 0,45 (limite inferior do IC 95% do teste) ou o recall cair
   abaixo de 0,60 (critério do gate).
 - Reavaliar também se o recall da queda cair abaixo de 50% (limite inferior do IC do teste).
-- Todo re-treino passa novamente pelo quality gate; o alias `@champion` só muda se aprovado.
+- Todo re-treino passa novamente pelo quality gate; o alias `@champion` só muda se aprovado **e** se o
+  smoke test no endpoint passar.
+- **Calibração:** comparar a média da probabilidade prevista com a taxa real do ano com rótulo. No teste
+  (local), a calibração subestima as faixas de maior risco (0,27 previsto contra 0,43 observado), pois a
+  prevalência subiu de 10,4% para 13,3%. Diferença persistente indica recalibrar no próximo re-treino.
+
+## Rollback
+- **Automático**, no deploy: smoke test reprovado → endpoint volta para o `@champion`, que não muda.
+- **Manual**, notebook 05: move `@champion` para `@anterior` (ou uma versão informada), com o mesmo smoke
+  test e o motivo registrado nas tags das duas versões. Usado quando o monitoramento mensal ou a equipe
+  pedagógica apontar problema no modelo em produção.
 
 ## Segurança e privacidade
 - RA pseudonimizado (hash) e nome removido na camada silver; nenhum dado pessoal no GitHub.

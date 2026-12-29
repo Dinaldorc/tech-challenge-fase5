@@ -1,7 +1,7 @@
 """Validação de entrada e wrapper pyfunc servido no Model Serving.
 
 O wrapper garante que, tanto no endpoint quanto no fallback local, a entrada é
-validada e a saída é interpretável (probabilidade + faixa + aviso de uso).
+validada e a saída é interpretável (probabilidade calibrada + faixa + aviso de uso).
 """
 from __future__ import annotations
 
@@ -58,21 +58,31 @@ def validate_frame(df: pd.DataFrame, features: list[str]) -> pd.Series:
     return pd.Series([validate_record(r, features) for r in records], index=df.index)
 
 
-def risk_band(p: float) -> str:
-    if p >= 0.7:
-        return "alta"
-    if p >= 0.4:
-        return "media"
-    return "baixa"
+def risk_band(p: float, threshold: float, high: float = config.FAIXA_ALTA) -> str:
+    """Faixa relativa ao limiar operacional (probabilidade calibrada).
+
+    baixa: abaixo do limiar (não sinalizado) · media: sinalizado · alta: sinalizado e com risco estimado
+    >= config.FAIXA_ALTA (cerca de 3x a prevalência do treino): prioridade entre os sinalizados.
+    """
+    if p < threshold:
+        return "baixa"
+    return "alta" if p >= max(high, threshold) else "media"
 
 
 class RiscoAcompanhamentoModel(mlflow.pyfunc.PythonModel):
     """Envolve o Pipeline sklearn com validação, limiar e saída explicável."""
 
-    def __init__(self, pipeline=None, features: list[str] | None = None, threshold: float = 0.5):
+    def __init__(self, pipeline=None, features: list[str] | None = None, threshold: float = 0.5,
+                 calibrator=None):
         self.pipeline = pipeline
         self.features = features or []
-        self.threshold = threshold
+        self.threshold = threshold  # na escala calibrada, quando há calibrador
+        self.calibrator = calibrator
+
+    def _proba(self, X: pd.DataFrame):
+        proba = self.pipeline.predict_proba(X)[:, 1]
+        calibrator = getattr(self, "calibrator", None)  # modelos logados antes da calibração não têm
+        return calibrator.transform(proba) if calibrator is not None else proba
 
     def predict(self, context, model_input: pd.DataFrame, params=None) -> pd.DataFrame:
         if not isinstance(model_input, pd.DataFrame):
@@ -88,10 +98,10 @@ class RiscoAcompanhamentoModel(mlflow.pyfunc.PythonModel):
         valid = errors.map(len) == 0
         if valid.any():
             X = model_input.loc[valid, self.features].apply(pd.to_numeric, errors="coerce")
-            proba = self.pipeline.predict_proba(X)[:, 1]
+            proba = self._proba(X)
             out.loc[valid, "probabilidade"] = proba.round(4)
             out.loc[valid, "sinal_apoio"] = ["sim" if p >= self.threshold else "nao" for p in proba]
-            out.loc[valid, "faixa"] = [risk_band(p) for p in proba]
+            out.loc[valid, "faixa"] = [risk_band(p, self.threshold) for p in proba]
         out["limiar"] = self.threshold
         out["aviso"] = AVISO
         return out.reset_index(drop=True)

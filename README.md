@@ -1,5 +1,7 @@
 # Passos Mágicos — pipeline de MLOps na Databricks
 
+[![testes](https://github.com/Dinaldorc/tech-challenge-fase5/actions/workflows/tests.yml/badge.svg)](https://github.com/Dinaldorc/tech-challenge-fase5/actions/workflows/tests.yml)
+
 Datathon Fase 5 (Pós Tech FIAP). Pipeline reproduzível que estima a necessidade de acompanhamento adicional
 de estudantes da Associação Passos Mágicos: **dados → features → treino → avaliação → registro → deploy →
 inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fase_5_Databricks_Passos_Magicos_AI_Scientist.pdf).
@@ -13,11 +15,13 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 | Dados | base PEDE 2022–2025: 4.092 registros, 1.941 pares ano → ano seguinte com rótulo, prevalência 11,4% |
 | Validação | treino com origem em 2022–2023, teste com origem em 2024; CV agrupada por estudante só no treino |
 | Modelo em produção | regressão logística com o INDE (`baseline_inde`), promovida pela regra v2 do quality gate |
-| Resultado no teste | PR-AUC 0,554 (prevalência 0,133), recall 0,73, precisão 0,42; antecipa todos que permanecem em Quartzo e 62% dos que caem |
-| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v4 `@champion` (gerada pelo Job de treino), endpoint `passos-magicos-risco` |
+| Resultado no teste | PR-AUC 0,554 (prevalência 0,133), recall 0,73, precisão 0,42; antecipa todos que permanecem em Quartzo e 62% dos que caem. Probabilidade calibrada (Platt, ajustada no treino) a partir da v5 |
+| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v4 `@champion` (gerada pelo Job de treino), endpoint `passos-magicos-risco`. Deploy seguro: endpoint → smoke test → `@champion`, com rollback automático e manual |
+| CI | GitHub Actions roda os testes a cada push (`.github/workflows/tests.yml`); dependências fixadas |
 | Orquestração | Job de treino sob demanda (01 → 02 → 03) e Job de monitoramento mensal (04), ambos executados com sucesso |
 
-Detalhes, decisões e limitações em [docs/model_card.md](docs/model_card.md).
+Detalhes, decisões e limitações em [docs/model_card.md](docs/model_card.md). Governança dos dados em
+[docs/data_governance.md](docs/data_governance.md); perguntas prováveis da banca em [docs/perguntas_banca.md](docs/perguntas_banca.md).
 
 ## Estrutura
 
@@ -26,20 +30,23 @@ notebooks/
   00_setup_jobs.py                  cria/atualiza os Jobs de treino e de monitoramento
   01_data_quality_and_features.py   bronze → silver → gold, verificações de qualidade
   02_train_and_evaluate.py          baselines + candidatos, MLflow, quality gate; complemento multiclasse
-  03_register_and_inference.py      registro UC, @champion, Model Serving, inferência, drift
+  03_register_and_inference.py      registro UC, deploy seguro (smoke test, @champion, rollback), inferência, drift
   04_monitoring.py                  monitoramento mensal: desempenho por trajetória, log, drift
+  05_rollback.py                    rollback manual: @champion ← @anterior, com smoke test e motivo
 src/
   config.py      nomes de tabelas/modelo, alvo, features, critérios do quality gate
   data.py        ingestão, padronização, pseudonimização, relatório de qualidade
   features.py    alvo t → t+1, pré-processamento, divisão temporal
-  train.py       modelos, CV agrupada, limiar, métricas, quality gate
+  train.py       modelos, CV agrupada, calibração, limiar, métricas, quality gate, regras de INDE
   predict.py     validação de entrada + wrapper pyfunc servido
-  monitoring.py  PSI / drift, verificações do monitoramento mensal
+  deploy.py      deploy seguro no endpoint: smoke test, aliases, rollback
+  monitoring.py  PSI / drift, verificações do monitoramento mensal, leitura da tabela de inferência
   jobs.py        definição dos Jobs (Lakeflow Jobs), versionada no Git
   multiclass.py  análise complementar: pedra em t+1 (não registrada nem servida)
 scripts/client_rest.py   cliente REST do endpoint
-tests/                   pytest (validação de entrada, alvo sem vazamento, gate, trajetórias, multiclasse, monitoramento, Jobs)
-docs/                    architecture.md, model_card.md, monitoring_plan.md
+tests/                   pytest (validação de entrada, alvo sem vazamento, gate, calibração, trajetórias, multiclasse, deploy/rollback, monitoramento, Jobs)
+.github/workflows/       CI: testes a cada push
+docs/                    architecture.md, model_card.md, monitoring_plan.md, data_governance.md, perguntas_banca.md
 ```
 
 ## Como reproduzir
@@ -56,12 +63,15 @@ docs/                    architecture.md, model_card.md, monitoring_plan.md
 ### Orquestração (Jobs)
 | Job | Disparo | Tarefas |
 |---|---|---|
-| `passos_magicos_treino` | sob demanda | 01 dados/features → 02 treino/gate → 03 registro/deploy/inferência |
+| `passos_magicos_treino` | sob demanda; parâmetro `simular_falha` (nao/sim) | 01 dados/features → 02 treino/gate → 03 registro/deploy seguro/inferência |
 | `passos_magicos_monitoramento` | mensal (dia 1, 8h, Brasília) | 04 monitoramento |
 
 * O monitoramento **falha e notifica** quando um limite de `docs/monitoring_plan.md` é ultrapassado. Não há
   re-treino automático: uma pessoa avalia e dispara o Job de treino, que passa de novo pelo quality gate.
-* Cada execução do treino registra uma nova versão; o `@champion` só muda se o gate aprovar.
+* Cada execução do treino registra uma nova versão; o `@champion` só muda se o gate aprovar **e** o smoke test
+  no endpoint passar. Se o smoke test falhar, o endpoint volta para o champion e o Job falha.
+  Para demonstrar: **Run now with different parameters** → `simular_falha = sim`.
+* Rollback manual: notebook 05 (widgets `versao`, vazio = `@anterior`, e `motivo`).
 * Os Jobs leem os notebooks do Git folder: dê **Pull** antes de disparar.
 
 ### 2. Local (VS Code) — desenvolvimento e testes
@@ -100,4 +110,4 @@ Credenciais apenas via OAuth / variáveis de ambiente / secrets.
 
 **Grupo:** 20  
 **Data:** 11/2026  
-**Atualizado em:** 26/12/2026
+**Atualizado em:** 28/12/2026

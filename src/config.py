@@ -20,6 +20,11 @@ TABLE_SILVER = f"{CATALOG}.{SCHEMA}.silver_pede"
 TABLE_FEATURES = f"{CATALOG}.{SCHEMA}.gold_features"
 TABLE_QUALITY = f"{CATALOG}.{SCHEMA}.data_quality_report"
 TABLE_INFERENCE_LOG = f"{CATALOG}.{SCHEMA}.inference_log"
+# Tabela de inferência do endpoint (AI Gateway): grava toda chamada, inclusive as externas (cliente REST).
+INFERENCE_TABLE_PREFIX = "endpoint_risco"
+TABLE_ENDPOINT_PAYLOAD = f"{CATALOG}.{SCHEMA}.{INFERENCE_TABLE_PREFIX}_payload"
+# client_request_id das chamadas feitas pelos próprios notebooks (já ficam no inference_log)
+INTERNAL_REQUEST_IDS = ("smoke_test", "demo_nb03")
 
 # ---------------------------------------------------------------------------
 # MLflow / registro
@@ -27,6 +32,7 @@ TABLE_INFERENCE_LOG = f"{CATALOG}.{SCHEMA}.inference_log"
 EXPERIMENT_NAME = "/Shared/passos_magicos_risco"  # ajustar para /Users/<seu_usuario>/... se preferir
 MODEL_NAME = f"{CATALOG}.{SCHEMA}.risco_acompanhamento"
 CHAMPION_ALIAS = "champion"
+PREVIOUS_ALIAS = "anterior"  # champion substituído no último deploy; alvo padrão do rollback
 SERVING_ENDPOINT_NAME = "passos-magicos-risco"
 
 RANDOM_STATE = 42
@@ -83,7 +89,8 @@ EXCLUDED_FROM_FEATURES = [
 
 # Colunas do ano t mantidas na gold só para análise de erros (não entram no modelo).
 # "pedra" separa quem já está em Quartzo (permanência) de quem cai para Quartzo (queda).
-AUX_COLS = ["pedra"]
+# "genero" serve só para a verificação agregada de equidade (métricas por gênero); nunca é feature.
+AUX_COLS = ["pedra", "genero"]
 QUARTZO = "quartzo"
 
 # Faixas plausíveis para validação de dados e de entrada do modelo
@@ -112,6 +119,10 @@ QUALITY_GATE = {
     "max_brier": 0.25,
 }
 TARGET_RECALL_FOR_THRESHOLD = 0.70  # limiar escolhido na validação cruzada do treino
+# Faixas da saída (probabilidade calibrada): baixa < limiar <= media < FAIXA_ALTA <= alta.
+# FAIXA_ALTA = 0,30: cerca de 3x a prevalência do treino (10,4%); prioriza, entre os sinalizados,
+# quem tem risco estimado bem acima da média. Definida pela prevalência do treino, não pelo teste.
+FAIXA_ALTA = 0.30
 
 # ---------------------------------------------------------------------------
 # Monitoramento (notebook 04, Job mensal) — limites de docs/monitoring_plan.md

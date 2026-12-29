@@ -1,6 +1,8 @@
 """Sinais de monitoramento: drift de features (PSI) e resumo do log de inferência."""
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 
@@ -56,6 +58,49 @@ def recent_window(log: pd.DataFrame, days: int, now: pd.Timestamp, ts_col: str =
     """Linhas do log de inferência dos últimos `days` dias."""
     ts = pd.to_datetime(log[ts_col], utc=True, errors="coerce")
     return log[ts >= now - pd.Timedelta(days=days)].reset_index(drop=True)
+
+
+def _records(request) -> list[dict]:
+    """Linhas de entrada de um corpo de requisição do Model Serving (dataframe_records ou dataframe_split)."""
+    body = json.loads(request) if isinstance(request, str) else (request or {})
+    if "dataframe_records" in body:
+        return list(body["dataframe_records"])
+    if "dataframe_split" in body:
+        split = body["dataframe_split"]
+        return [dict(zip(split["columns"], row)) for row in split["data"]]
+    return []
+
+
+def parse_payload_table(payload: pd.DataFrame, internal_ids=(), features: list[str] | None = None) -> pd.DataFrame:
+    """Converte a tabela de inferência do endpoint (uma linha por requisição, JSON) no formato do inference_log.
+
+    Uma linha por registro pontuado, com ts, canal, status, sinal_apoio, faixa e as features. Requisições
+    com HTTP != 200 viram uma linha com status "falha_http" (falha do serviço, não rejeição de entrada).
+    Chamadas cujo client_request_id está em internal_ids (smoke test e demonstração) são descartadas.
+    """
+    rows = []
+    for _, req in payload.iterrows():
+        if req.get("client_request_id") in internal_ids:
+            continue
+        base = {"ts": req.get("request_time"), "canal": "endpoint_externo"}
+        if req.get("status_code") != 200:
+            rows.append({**base, "status": "falha_http"})
+            continue
+        try:
+            inputs = _records(req.get("request"))
+            preds = (json.loads(req["response"]) if isinstance(req.get("response"), str) else req.get("response") or {})
+            preds = preds.get("predictions", [])
+        except (ValueError, KeyError, TypeError):
+            rows.append({**base, "status": "falha_http"})
+            continue
+        for x, y in zip(inputs, preds):
+            row = {**base, **{k: y.get(k) for k in ("status", "sinal_apoio", "faixa", "probabilidade")}}
+            for f in features or x.keys():
+                row[f] = pd.to_numeric(x.get(f), errors="coerce")
+            rows.append(row)
+    cols = ["ts", "canal", "status", "sinal_apoio", "faixa", "probabilidade", *(features or [])]
+    out = pd.DataFrame(rows)
+    return out.reindex(columns=list(dict.fromkeys([*cols, *out.columns])))
 
 
 def inference_log_checks(log: pd.DataFrame, reference: pd.DataFrame, features: list[str],

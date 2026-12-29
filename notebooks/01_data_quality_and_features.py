@@ -93,6 +93,10 @@ for p in problems:
     print(" -", p)
 
 spark.createDataFrame(rep.astype({"fora_da_faixa": "float"})).write.mode("overwrite").saveAsTable(config.TABLE_QUALITY)
+# Problema bloqueante interrompe o pipeline (no Job, as tarefas seguintes não rodam): melhor não treinar
+# do que treinar com dado quebrado. O relatório já foi gravado para investigação.
+if problems:
+    raise RuntimeError("Qualidade dos dados reprovada: " + "; ".join(problems))
 
 # COMMAND ----------
 
