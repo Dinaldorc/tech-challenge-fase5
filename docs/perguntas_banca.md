@@ -40,7 +40,7 @@ da CV: nada seria promovido (precisão abaixo de 0,30 nos dois), porque a preval
 
 **6. Uma probabilidade de 80% corresponde a 80% de casos reais?**
 Antes da versão 5, não: a média prevista era 0,31 contra 13,3% de casos reais (efeito do `class_weight`).
-Aplicamos calibração de Platt ajustada só na CV do treino. A curva de calibração no teste (execução local)
+Aplicamos calibração de Platt ajustada só na CV do treino (versão 5; Brier 0,123 → 0,089). A curva de calibração no teste (execução oficial, v5)
 ficou próxima da diagonal nas faixas baixas e ainda **subestima** o risco mais alto: entre os 15 estudantes com
 probabilidade ≥ 0,5, 87% chegaram a Quartzo; na faixa "alta" (≥ 0,30, 43 estudantes), 65% observados contra
 48% previstos. Ou seja, um "80%" hoje é, se algo, conservador. A amostra nessas faixas é pequena (dezenas de
@@ -50,7 +50,10 @@ estudantes), então a conferência é refeita a cada novo ano com rótulo, e a d
 Em duas escalas. Mensal (Job agendado): sinais sem rótulo, como % de entradas rejeitadas, % de sinalizados
 contra a referência e PSI das features no log de 30 dias. Anual: quando a nova base PEDE chega, o ano mais
 recente ganha rótulo e o notebook 04 mede o desempenho real por trajetória (recall da permanência e da
-queda). Os limites (PR-AUC ≥ 0,45, recall ≥ 0,60, recall da queda ≥ 0,50) vêm dos ICs do teste.
+queda). Os limites (PR-AUC ≥ 0,45, recall ≥ 0,60, recall da queda ≥ 0,50) vêm dos ICs do teste. Limitação
+honesta: na Free Edition o endpoint não suporta tabela de inferência, então as chamadas externas não chegam
+ao log. O código para ler essa tabela está pronto e testado; aqui as verificações do log ficam como
+"amostra insuficiente".
 
 **8. O que acontece se uma versão é aprovada e o deploy falha?**
 A versão aprovada vai primeiro para o endpoint e passa por um smoke test: versão servida, contrato de

@@ -33,6 +33,12 @@ lê essa tabela e descarta as chamadas internas pelo `client_request_id` (`smoke
 não contar duas vezes. Se o recurso não estiver disponível no workspace, o notebook 04 segue só com o
 `inference_log` e registra a limitação.
 
+**Situação neste workspace (28/12/2026):** a tabela de inferência **não é suportada** na Free Edition
+(`NotFound: Inference table is not currently supported for this endpoint type in this workspace`). Por isso
+as chamadas externas, como as do cliente REST, não chegam ao monitoramento. O log tem só as chamadas
+feitas pelos notebooks, e as verificações de operação e drift do log ficam como `amostra_insuficiente`.
+Em um workspace com o recurso, basta rodar o notebook 03: nenhuma mudança de código.
+
 ## Qualidade dos dados de entrada / drift
 | Sinal | Como | Limite |
 |---|---|---|

@@ -15,8 +15,8 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 | Dados | base PEDE 2022–2025: 4.092 registros, 1.941 pares ano → ano seguinte com rótulo, prevalência 11,4% |
 | Validação | treino com origem em 2022–2023, teste com origem em 2024; CV agrupada por estudante só no treino |
 | Modelo em produção | regressão logística com o INDE (`baseline_inde`), promovida pela regra v2 do quality gate |
-| Resultado no teste | PR-AUC 0,554 (prevalência 0,133), recall 0,73, precisão 0,42; antecipa todos que permanecem em Quartzo e 62% dos que caem. Probabilidade calibrada (Platt, ajustada no treino) a partir da v5 |
-| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v4 `@champion` (gerada pelo Job de treino), endpoint `passos-magicos-risco`. Deploy seguro: endpoint → smoke test → `@champion`, com rollback automático e manual |
+| Resultado no teste | PR-AUC 0,554 (prevalência 0,133), recall 0,73, precisão 0,42, Brier 0,089; antecipa todos que permanecem em Quartzo e 62% dos que caem. Probabilidade calibrada (Platt, ajustada no treino) |
+| Registro e deploy | `workspace.passos_magicos.risco_acompanhamento` v5 `@champion` (calibrada, gerada pelo Job de treino; `@anterior` = v4), endpoint `passos-magicos-risco`. Deploy seguro: endpoint → smoke test → `@champion`, com rollback automático e manual |
 | CI | GitHub Actions roda os testes a cada push (`.github/workflows/tests.yml`); dependências fixadas |
 | Orquestração | Job de treino sob demanda (01 → 02 → 03) e Job de monitoramento mensal (04), ambos executados com sucesso |
 
@@ -97,6 +97,7 @@ python scripts/client_rest.py
 | Model Serving | **Confirmado**: endpoint `passos-magicos-risco` (CPU, Small, scale to zero) criado pelo notebook 03 e consumido pelo cliente REST. Se a criação falhar, o notebook usa `mlflow.pyfunc.load_model` (fallback; **não** é deploy em endpoint) e registra `canal = pyfunc_fallback` no log |
 | Jobs | **Confirmado**: Jobs de treino (sob demanda) e de monitoramento (mensal, dia 1 às 8h, UTC-3) definidos em `src/jobs.py`, criados pelo notebook 00 e executados com sucesso em compute serverless (treino: 5min19s; monitoramento: 44s) |
 | Compute | Apenas serverless (Free Edition) |
+| Tabela de inferência (AI Gateway) | **Não suportada** neste workspace: o notebook 03 tenta ativar e registra a limitação; o monitoramento usa o `inference_log` |
 
 ## Privacidade
 Nenhum dado da base está no repositório. O RA é convertido em hash e o nome é removido na camada silver.

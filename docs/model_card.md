@@ -1,8 +1,8 @@
 # Model card — risco_acompanhamento
 
-> Resultados da execução oficial na Databricks (notebooks 01–03, commit `8aadc9d`), salvo indicação em contrário.
-> As seções de calibração, regras fixas, sensibilidade do gate e gênero vêm da execução **local** do notebook 02
-> calibrado (28/12/2026) e serão confirmadas na execução da versão 5 na Databricks.
+> Resultados da execução oficial na Databricks: Job `passos_magicos_treino` de 28/12/2026, que gerou a
+> **versão 5** (calibrada), salvo indicação em contrário. Marcados como "local": números que não foram
+> exibidos na execução oficial (Brier da CV, sensibilidade do gate na CV, contagem por faixa de saída).
 
 ## Objetivo
 Sinalizar estudantes que **talvez** precisem de acompanhamento adicional no próximo ciclo, para apoiar a
@@ -59,12 +59,12 @@ O notebook 01 compara quatro alvos possíveis (prevalência por ano de origem 20
 |---|---|---|---|---|---|---|---|
 | baseline_prior (repete a prevalência) | — | 0,133 | 0,500 | 0,000 | 0,000 | 0,000 | 0,116 |
 | baseline_defasagem¹ | defasagem | 0,217 | 0,708 | 0,822 | 0,230 | 0,359 | 0,185 |
-| **baseline_inde (promovido)** | INDE | **0,554** | **0,876** | 0,733 | **0,418** | **0,532** | **0,123** |
-| cand_logreg_tend (escolhido na CV) | 19 features | 0,498 | 0,841 | **0,844** | 0,299 | 0,442 | 0,224 |
+| **baseline_inde (promovido)** | INDE | **0,554** | **0,876** | 0,733 | **0,418** | **0,532** | **0,089** |
+| cand_logreg_tend (escolhido na CV) | 19 features | 0,498 | 0,841 | **0,844** | 0,299 | 0,442 | 0,095 |
 
-Brier antes da calibração (versões 2–4). Com a calibração de Platt (seção própria), o Brier no teste passa a
-0,089 no baseline_inde e 0,096 no candidato (execução local); PR-AUC, ROC-AUC, recall e precisão não mudam,
-porque a calibração preserva a ordem dos estudantes.
+Brier com a calibração de Platt (versão 5). Nas versões 2–4, sem calibração, era 0,123 no baseline_inde e
+0,224 no candidato. PR-AUC, ROC-AUC, recall e precisão não mudam, porque a calibração preserva a ordem dos
+estudantes. O Brier do baseline_defasagem (0,185) é da versão sem calibração.
 
 ¹ Recall, precisão e F1 do baseline_defasagem vêm da execução local; o limiar pode variar levemente na
 Databricks (ver limitações). As demais métricas não dependem do limiar e são idênticas nas duas execuções.
@@ -81,7 +81,7 @@ Critérios definidos em `src/config.py` antes do treino:
 | Ganho de PR-AUC sobre o melhor baseline | ≥ 0,02 | **−0,055 ✗** | +0,421 sobre o baseline_prior ✓ |
 | Recall no limiar | ≥ 0,60 | 0,844 ✓ | 0,733 ✓ |
 | Precisão no limiar | ≥ 0,30 | **0,299 ✗** | 0,418 ✓ |
-| Brier | ≤ 0,25 | 0,224 ✓ | 0,123 ✓ |
+| Brier (calibrado, v5) | ≤ 0,25 | 0,095 ✓ | 0,089 ✓ |
 
 **Decisão: o candidato foi rejeitado e o `baseline_inde` foi promovido pela regra v2.**
 
@@ -106,7 +106,8 @@ Databricks e não altera os critérios nem o modelo candidato.
 ## Limiar e custo dos erros
 - **Falso negativo:** estudante que precisava de apoio não é sinalizado → custo maior.
 - **Falso positivo:** equipe revisa um caso sem necessidade → custo de tempo.
-- O limiar é o maior valor que mantém recall ≥ 0,70 na CV do treino. Para o modelo promovido: **0,511**.
+- O limiar é o maior valor que mantém recall ≥ 0,70 na CV do treino. Para o modelo promovido: **0,109** na
+  escala calibrada (era 0,511 sem calibração; os mesmos estudantes são sinalizados, INDE < 6,92).
 - Efeito no teste: 158 de 679 estudantes sinalizados (23%); 42 de cada 100 sinalizados de fato chegam a
   Quartzo; 24 dos 90 casos reais não são sinalizados (todos quedas, ver abaixo).
 
@@ -125,9 +126,9 @@ Correção (`src/train.PlattCalibrator`, a partir da versão 5):
 | | Média prevista no teste (real: 0,133) | Brier CV (treino) | Brier teste |
 |---|---|---|---|
 | Sem calibração | 0,31 | 0,171 | 0,123 |
-| Com calibração (local) | 0,085 | 0,079 | **0,089** |
+| Com calibração (v5) | 0,085 | 0,079 (local) | **0,089** |
 
-Curva de calibração no teste (5 faixas de 136 estudantes, da menor para a maior probabilidade):
+Curva de calibração no teste (execução oficial; 5 faixas de ~136 estudantes, da menor para a maior probabilidade):
 
 | Faixa | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
@@ -137,6 +138,8 @@ Curva de calibração no teste (5 faixas de 136 estudantes, da menor para a maio
 
 Leitura: a calibração corrige o exagero. No risco mais alto ela ainda **subestima** (0,27 previsto contra
 0,43 observado na última faixa), coerente com a prevalência maior no teste (13,3%) que no treino (10,4%).
+
+Faixas da saída no teste (execução local, com 161 sinalizados; na oficial são 158):
 
 | Faixa da saída | Estudantes no teste | Chegaram a Quartzo | Probabilidade média prevista |
 |---|---|---|---|
@@ -155,8 +158,10 @@ por que não usar uma regra simples? No teste (679 estudantes, 90 casos, 63 qued
 |---|---|---|---|---|---|
 | INDE < 6 (a própria definição de Quartzo) | 40 | 0,300 | 0,675 | 0/63 | 27/27 |
 | INDE < 6,5 | 75 | 0,467 | 0,560 | 15/63 | 27/27 |
-| **Modelo (corte aprendido no treino: INDE < 6,92)** | 161 | 0,733 | 0,410 | 39/63 | 27/27 |
+| **Modelo (corte aprendido no treino: INDE < 6,92)**² | 159 | 0,733 | 0,415 | 39/63 | 27/27 |
 | INDE < 7 | 170 | 0,744 | 0,394 | 40/63 | 27/27 |
+
+² O modelo sinaliza 158; a regra com o corte arredondado em duas casas sinaliza 159 (um estudante na fronteira).
 
 Leitura:
 - "Quem já está em Quartzo" (INDE < 6) acerta muito, mas **não antecipa nenhuma queda**: só repete o presente.
@@ -169,7 +174,8 @@ Leitura:
 
 ## Sensibilidade do quality gate
 O gate usa o teste (origem 2024) uma única vez. Como teste de robustez, a mesma regra v2 foi aplicada às
-métricas da **validação cruzada do treino** (só leitura, `sensibilidade_gate_cv.json`; não muda a decisão):
+métricas da **validação cruzada do treino** (só leitura, `sensibilidade_gate_cv.json`; não muda a decisão;
+números da execução local):
 
 | | Precisão na CV | Resultado |
 |---|---|---|
@@ -185,22 +191,24 @@ assim que um novo ciclo tiver rótulo.
 ## Equidade por gênero
 O gênero **não é feature** do modelo; é usado só para verificar se o erro se distribui de forma parecida.
 Os rótulos foram harmonizados entre anos (2022 usa Menina/Menino; 2023–2025, Feminino/Masculino). Teste
-(execução local):
+(execução oficial, v5):
 
 | Gênero | n | Prevalência | PR-AUC | Recall | Precisão | Brier |
 |---|---|---|---|---|---|---|
-| Feminino | 371 | 10,5% | 0,520 | 0,718 | 0,364 | 0,072 |
-| Masculino | 308 | 16,6% | 0,579 | 0,745 | 0,452 | 0,109 |
+| Feminino | 371 | 10,5% | 0,520 | 0,718 | 0,378 | 0,072 |
+| Masculino | 308 | 16,6% | 0,579 | 0,745 | 0,452 | 0,110 |
 
 Leitura: o recall é parecido (0,72 contra 0,75), ou seja, a chance de um caso real ser sinalizado não
 depende do gênero. A precisão é menor no grupo feminino porque a prevalência é menor (10,5% contra 16,6%):
 mais alarmes por acerto. Relatório agregado, sem identificação individual.
 
 ## Registro e deploy (Requisitos 5 e 7)
-- Nome: `workspace.passos_magicos.risco_acompanhamento` · **Versão: 4** · Alias: **`@champion`**
-  (v2 e v3 vieram das execuções manuais dos notebooks; a v4, do Job `passos_magicos_treino`. Todas são o mesmo
-  modelo, `baseline_inde`, treinado nos mesmos dados.)
-- Tags da versão: `quality_gate`, `source_run_id`, `model`, `promotion_rule`.
+- Nome: `workspace.passos_magicos.risco_acompanhamento` · **Versão: 5** · Alias: **`@champion`** ·
+  **`@anterior` = v4**. A v5 (28/12/2026) é o `baseline_inde` com calibração, promovido pelo deploy seguro do
+  Job `passos_magicos_treino` (`deploy_status = promovido`). v2 e v3 vieram das execuções manuais dos
+  notebooks e a v4 do Job, todas sem calibração.
+- Tags da versão: `quality_gate`, `source_run_id`, `model`, `promotion_rule`, `deploy_status`, `deploy_em`
+  (e `rollback_motivo` / `rollback_em` quando o smoke test reprova).
 - Endpoint de Model Serving: **`passos-magicos-risco`** (CPU, Small, scale to zero), consumido pelo notebook 03
   e pelo cliente REST `scripts/client_rest.py`.
 - Assinatura de entrada: `inde` (double). Campos extras enviados pelo cliente são ignorados; nulos são aceitos.
@@ -236,7 +244,7 @@ IC de 95% (bootstrap com 1.000 reamostragens, baseline_inde):
 | PR-AUC | 0,554 | [0,447; 0,658] |
 | Recall | 0,733 | [0,644; 0,819] |
 | Precisão | 0,418 | [0,342; 0,497] |
-| Brier | 0,123 | [0,109; 0,136] |
+| Brier (calibrado, v5) | 0,089 | [0,072; 0,106] |
 | Recall da queda | 0,619 | [0,500; 0,731] |
 | Precisão da queda | 0,331 | [0,252; 0,421] |
 
@@ -288,3 +296,5 @@ anterior, o que reforça manter o alvo oficial binário, focado no sinal de apoi
   `ipp_delta` fica toda nula e é descartada pelo imputador. Não afeta o modelo promovido, que usa só o INDE.
 - A partição da validação cruzada depende da versão do scikit-learn; entre a execução local e a da Databricks
   o limiar muda levemente (ex.: 158 contra 161 sinalizados). Valem os números da Databricks.
+- A tabela de inferência do endpoint não é suportada na Free Edition: chamadas externas ao endpoint não
+  entram no monitoramento neste workspace (ver plano de monitoramento).

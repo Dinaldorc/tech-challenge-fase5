@@ -82,5 +82,7 @@ monitoramento e a definição dos Jobs. O modelo registrado fixa as mesmas bibli
 - Model Serving: confirmado; endpoint `passos-magicos-risco` criado pelo notebook 03 (CPU, sem GPU)
 - Compute: somente serverless
 - Jobs (serverless): confirmados; treino sob demanda e monitoramento mensal, criados pelo notebook 00 e executados com sucesso
-- Tabela de inferência do AI Gateway: ativação tentada pelo notebook 03; disponibilidade na Free Edition a confirmar
+- Tabela de inferência do AI Gateway: **não suportada** neste workspace. O notebook 03 tenta ativar e recebe
+  `NotFound: Inference table is not currently supported for this endpoint type in this workspace` (28/12/2026).
+  O código fica pronto para um workspace que tenha o recurso; aqui o monitoramento usa só o `inference_log`
 - Um único workspace: sem ambientes separados de desenvolvimento e produção
