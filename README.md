@@ -22,6 +22,8 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 
 Detalhes, decisões e limitações em [docs/model_card.md](docs/model_card.md). Governança dos dados em
 [docs/data_governance.md](docs/data_governance.md); perguntas orientadoras e respostas em [docs/perguntas_orientadoras.md](docs/perguntas_orientadoras.md).
+Apresentação: [docs/Apresentacao_Datathon_Fase5_Grupo20.pptx](docs/Apresentacao_Datathon_Fase5_Grupo20.pptx);
+roteiro do vídeo: [docs/roteiro_video.md](docs/roteiro_video.md).
 
 ## Estrutura
 
@@ -46,7 +48,8 @@ src/
 scripts/client_rest.py   cliente REST do endpoint
 tests/                   pytest (validação de entrada, alvo sem vazamento, gate, calibração, trajetórias, multiclasse, deploy/rollback, monitoramento, Jobs)
 .github/workflows/       CI: testes a cada push
-docs/                    architecture.md, model_card.md, monitoring_plan.md, data_governance.md, perguntas_orientadoras.md
+docs/                    architecture.md, model_card.md, monitoring_plan.md, data_governance.md, perguntas_orientadoras.md,
+                         Apresentacao_Datathon_Fase5_Grupo20.pptx, roteiro_video.md
 ```
 
 ## Como reproduzir
