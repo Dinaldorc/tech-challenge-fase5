@@ -151,7 +151,7 @@ A faixa "alta" concentra os casos mais certos: é a lista para começar quando a
 sinalizados. O monitoramento acompanha a diferença entre previsto e observado.
 
 ## Comparação com regras fixas de INDE
-O modelo promovido usa só o INDE, então ele equivale a uma regra de corte. A pergunta da banca é justa:
+O modelo promovido usa só o INDE, então ele equivale a uma regra de corte. A pergunta é justa:
 por que não usar uma regra simples? No teste (679 estudantes, 90 casos, 63 quedas):
 
 | Regra | Sinalizados | Recall | Precisão | Quedas antecipadas | Recall permanência |

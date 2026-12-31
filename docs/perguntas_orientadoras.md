@@ -1,4 +1,4 @@
-# Perguntas prováveis da banca e respostas
+# Perguntas orientadoras e respostas
 
 Respostas curtas, com os números do projeto (execução oficial na Databricks, salvo quando indicado como local).
 Detalhes no [model card](model_card.md), no [plano de monitoramento](monitoring_plan.md) e na

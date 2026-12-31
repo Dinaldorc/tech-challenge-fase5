@@ -21,7 +21,7 @@ inferência → monitoramento**. Roteiro do desafio em [docs/](docs/Datathon_Fas
 | Orquestração | Job de treino sob demanda (01 → 02 → 03) e Job de monitoramento mensal (04), ambos executados com sucesso |
 
 Detalhes, decisões e limitações em [docs/model_card.md](docs/model_card.md). Governança dos dados em
-[docs/data_governance.md](docs/data_governance.md); perguntas prováveis da banca em [docs/perguntas_banca.md](docs/perguntas_banca.md).
+[docs/data_governance.md](docs/data_governance.md); perguntas orientadoras e respostas em [docs/perguntas_orientadoras.md](docs/perguntas_orientadoras.md).
 
 ## Estrutura
 
@@ -46,7 +46,7 @@ src/
 scripts/client_rest.py   cliente REST do endpoint
 tests/                   pytest (validação de entrada, alvo sem vazamento, gate, calibração, trajetórias, multiclasse, deploy/rollback, monitoramento, Jobs)
 .github/workflows/       CI: testes a cada push
-docs/                    architecture.md, model_card.md, monitoring_plan.md, data_governance.md, perguntas_banca.md
+docs/                    architecture.md, model_card.md, monitoring_plan.md, data_governance.md, perguntas_orientadoras.md
 ```
 
 ## Como reproduzir
