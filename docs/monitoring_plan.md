@@ -76,6 +76,11 @@ uma falha inexistente assim que passassem de 30. Por isso, a partir desta versã
 aparecem só como contagem informativa (`chamadas_demonstracao`). Os limites de operação e drift valem só
 para chamadas reais.
 
+Leitura honesta: "aprovado" aqui significa que o desempenho no último ano com rótulo está dentro dos limites.
+Sem chamadas reais suficientes, o PSI operacional não é calculado, então a execução **não** permite concluir
+que a distribuição das entradas em produção está estável. O PSI de 0,1075 (treino × teste, notebook 03) é uma
+comparação histórica, em "atenção".
+
 ### Situação observada na execução oficial
 - PSI do INDE entre treino (origem 2022–2023) e teste (origem 2024): **0,1075 → atenção**.
 - A prevalência de Quartzo em *t+1* subiu de 9,1% (2022) para 11,4% (2023) e 13,3% (2024). Se a tendência

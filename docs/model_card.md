@@ -37,7 +37,8 @@ O notebook 01 compara quatro alvos possíveis (prevalência por ano de origem 20
   de ingresso (706 de 767 vinculados).
 - Pares *t → t+1* com rótulo: **1.941** de 3.030 registros que poderiam ter ano seguinte. **Prevalência do alvo: 11,4%** (221 positivos).
 - **Perda por ausência em *t+1*: 35,9%** dos registros (estudante saiu, se formou ou não foi vinculado).
-  O modelo só aprende com quem permanece na Associação: possível viés de evasão.
+  O modelo só aprende com quem permanece na Associação: possível viés de evasão. Ausência de rótulo não
+  equivale a ausência de risco: quem saiu ou ficou sem avaliação pode ter outro perfil.
 
 ## Validação
 - **Treino:** 1.262 pares com origem em 2022 e 2023 (prevalência 10,4%) · **Teste:** 679 pares com origem em 2024 (prevalência 13,3%).
@@ -50,7 +51,7 @@ O notebook 01 compara quatro alvos possíveis (prevalência por ano de origem 20
 | Principal | **PR-AUC** | classe positiva rara (~11%): a ROC-AUC fica otimista; a PR-AUC mede o acerto justamente nos casos raros |
 | No limiar | Recall (≥ 0,60) | falso negativo é o erro mais caro: estudante que precisava de apoio não é sinalizado |
 | No limiar | Precisão (≥ 0,30) | limita falsos alarmes para não sobrecarregar a equipe |
-| Calibração | Brier (≤ 0,25) e curva de calibração | a saída é uma probabilidade e precisa ser confiável; o Brier tem de ficar abaixo do `baseline_prior` (0,116) |
+| Calibração | Brier (≤ 0,25) e curva de calibração | a saída é uma probabilidade e precisa ser confiável; o gate automático exige Brier ≤ 0,25; como verificação adicional, comparamos com o `baseline_prior` (0,116) |
 | Complementares | ROC-AUC, F1 | comparação geral |
 | Segmentos | métricas por fase, por trajetória (permanece / cai para Quartzo) e por gênero | evitar que a média esconda erros relevantes |
 
@@ -110,6 +111,15 @@ Databricks e não altera os critérios nem o modelo candidato.
   escala calibrada (era 0,511 sem calibração; os mesmos estudantes são sinalizados, INDE < 6,92).
 - Efeito no teste: 158 de 679 estudantes sinalizados (23%); 42 de cada 100 sinalizados de fato chegam a
   Quartzo; 24 dos 90 casos reais não são sinalizados (todos quedas, ver abaixo).
+
+| Resultado observado em 2025 | Com alerta | Sem alerta | Total |
+|---|---|---|---|
+| Quartzo | 66 | 24 | 90 |
+| Fora de Quartzo | 92 | 497 | 589 |
+| Total | 158 | 521 | 679 |
+
+Um alerta que não se confirmou em 2025 não prova que o acompanhamento seria inútil: o estudante pode ter
+recebido apoio justamente por estar perto do limite.
 
 ## Calibração da probabilidade
 As versões 2–4 usavam `class_weight="balanced"`, que infla a probabilidade: a média prevista no teste era
@@ -230,7 +240,8 @@ mais alarmes por acerto. Relatório agregado, sem identificação individual.
   o Job falhou com `RuntimeError: Smoke test reprovou a v7 (falha_simulada). Endpoint revertido para v5`.
   As versões 6 e 7 ficaram registradas com `deploy_status = rollback`: o compute serverless refez a tarefa
   t03 sozinho (auto-otimização), apesar de `max_retries = 0`. Corrigido com `disable_auto_optimization` no
-  t03 (`src/jobs.py`).
+  t03 (`src/jobs.py`). O teste comprova a recuperação, mas não mede uma eventual interrupção do endpoint
+  durante a troca de versão.
 
 ## Análise de erros: quem permanece e quem cai para Quartzo
 Só avaliação (não muda o gate nem o modelo promovido). Números da execução oficial na Databricks (notebook 02).
@@ -301,6 +312,9 @@ anterior, o que reforça manter o alvo oficial binário, focado no sinal de apoi
 - Base pequena e de uma única organização; desempenho pode variar entre fases.
 - O IPP só existe a partir de 2023: no treino (origens 2022 e 2023) não há IPP do ano anterior, então
   `ipp_delta` fica toda nula e é descartada pelo imputador. Não afeta o modelo promovido, que usa só o INDE.
+- No run do MLflow da v5, o parâmetro `n_features` registra 19 (as features candidatas oferecidas a todos os
+  modelos), embora o modelo use só o INDE; a assinatura publicada exige apenas `inde`. A partir da próxima
+  execução, `n_features` registra o que o modelo consome e `n_features_candidatas`, o que foi oferecido.
 - A partição da validação cruzada depende da versão do scikit-learn; entre a execução local e a da Databricks
   o limiar muda levemente (ex.: 158 contra 161 sinalizados). Valem os números da Databricks.
 - A tabela de inferência do endpoint não é suportada na Free Edition: chamadas externas ao endpoint não

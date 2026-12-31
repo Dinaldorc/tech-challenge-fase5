@@ -84,7 +84,9 @@ with mlflow.start_run(run_name="comparacao_modelos") as parent:
             oof = calibrator.transform(oof_raw)
             thr = choose_threshold(y_tr, oof)
             cv_metrics = evaluate(y_tr, oof, thr)
-            mlflow.log_params({"model": name, "n_features": len(features), **{
+            # n_features = o que o modelo consome (baseline_inde: 1); n_features_candidatas = o que foi oferecido
+            mlflow.log_params({"model": name, "n_features": len(used_features(model)),
+                               "n_features_candidatas": len(features), **{
                 k: v for k, v in model.named_steps["clf"].get_params().items() if isinstance(v, (int, float, str))
             }})
             mlflow.log_metrics({f"cv_{k}": v for k, v in cv_metrics.items()})
