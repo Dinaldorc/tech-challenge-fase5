@@ -54,6 +54,28 @@ def _row(grupo, verificacao, valor, limite, status, detalhe=""):
             "limite": None if limite is None else float(limite), "status": status, "detalhe": detalhe}
 
 
+DEMO_ORIGIN = "demonstracao"
+NOTEBOOK_CHANNELS = ("endpoint", "pyfunc_fallback")  # canais usados pelo notebook 03
+
+
+def split_demo_calls(log: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Separa (chamadas reais, chamadas de demonstração dos notebooks).
+
+    Demonstração: origem == "demonstracao" ou, nas linhas gravadas antes da coluna origem existir,
+    canal do notebook 03. As demonstrações incluem uma entrada inválida de propósito e não podem
+    entrar nos limites de operação e drift.
+    """
+    origem = log["origem"] if "origem" in log.columns else pd.Series(None, index=log.index, dtype=object)
+    canal = log["canal"] if "canal" in log.columns else pd.Series(None, index=log.index, dtype=object)
+    demo = (origem == DEMO_ORIGIN) | (origem.isna() & canal.isin(NOTEBOOK_CHANNELS))
+    return log[~demo].reset_index(drop=True), log[demo].reset_index(drop=True)
+
+
+def demo_info_row(n_demo: int) -> dict:
+    return _row("operacao", "chamadas_demonstracao", n_demo, None, "info",
+                "chamadas dos notebooks, fora dos limites de operação e drift")
+
+
 def recent_window(log: pd.DataFrame, days: int, now: pd.Timestamp, ts_col: str = "ts") -> pd.DataFrame:
     """Linhas do log de inferência dos últimos `days` dias."""
     ts = pd.to_datetime(log[ts_col], utc=True, errors="coerce")

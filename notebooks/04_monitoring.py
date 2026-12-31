@@ -37,8 +37,8 @@ from mlflow import MlflowClient
 
 from src import config
 from src.features import temporal_split
-from src.monitoring import (failed_checks, inference_log_checks, parse_payload_table, performance_checks,
-                            recent_window)
+from src.monitoring import (demo_info_row, failed_checks, inference_log_checks, parse_payload_table,
+                            performance_checks, recent_window, split_demo_calls)
 from src.train import evaluate, trajectory_metrics
 
 mlflow.set_registry_uri("databricks-uc")
@@ -104,12 +104,16 @@ try:
 except Exception as e:
     print("Tabela de inferência do endpoint indisponível (só o inference_log entra):", type(e).__name__)
 
-window = recent_window(log, crit["janela_dias"], now)
-print(f"Chamadas nos últimos {crit['janela_dias']} dias: {len(window)} (total no log: {len(log)})")
-if len(window) and "canal" in window.columns:
-    display(window.groupby(["canal", "status"]).size().reset_index(name="chamadas"))
+window_all = recent_window(log, crit["janela_dias"], now)
+if len(window_all) and "canal" in window_all.columns:
+    display(window_all.groupby(["canal", "status"]).size().reset_index(name="chamadas"))
+# As demonstrações do notebook 03 (uma entrada inválida de propósito em cada quatro) não são uso real:
+# entram só como contagem informativa, fora dos limites de operação e drift.
+window, demo = split_demo_calls(window_all)
+print(f"Últimos {crit['janela_dias']} dias: {len(window)} chamadas reais e {len(demo)} de demonstração "
+      f"(total no log: {len(log)})")
 
-log_rows = inference_log_checks(window, train, features, reference_flag_rate, crit)
+log_rows = [demo_info_row(len(demo))] + inference_log_checks(window, train, features, reference_flag_rate, crit)
 display(pd.DataFrame(log_rows))
 
 # COMMAND ----------

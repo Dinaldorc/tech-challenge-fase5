@@ -122,3 +122,18 @@ def test_tabela_de_inferencia_do_endpoint():
     assert out["inde"].tolist()[:3] == [5.4, 42.0, 8.1]
     assert (out["canal"] == "endpoint_externo").all()
     assert len(recent_window(out, 30, pd.Timestamp("2027-01-10", tz="UTC"))) == 4
+
+
+def test_demonstracao_fica_fora_dos_limites():
+    from src.monitoring import split_demo_calls
+
+    log = pd.DataFrame({
+        "canal": ["endpoint", "pyfunc_fallback", "endpoint", "endpoint_externo", "endpoint"],
+        "origem": [None, None, "demonstracao", None, "real"],
+        "status": ["erro", "ok", "erro", "ok", "ok"],
+    })
+    real, demo = split_demo_calls(log)
+    assert len(demo) == 3  # 2 linhas antigas do notebook 03 (sem origem) + 1 marcada
+    assert real["canal"].tolist() == ["endpoint_externo", "endpoint"]
+    real2, demo2 = split_demo_calls(pd.DataFrame({"status": ["ok"]}))  # log sem canal nem origem
+    assert len(real2) == 1 and demo2.empty

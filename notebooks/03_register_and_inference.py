@@ -199,9 +199,11 @@ display(pd.concat([payload, preds], axis=1))
 log = pd.concat([payload, preds], axis=1)
 log["model_version"] = str(champion.version)
 log["canal"] = "endpoint" if SERVING_OK else "pyfunc_fallback"
+# demonstração (inclui uma entrada inválida de propósito): o notebook 04 não conta nos limites
+log["origem"] = "demonstracao"
 log["ts"] = datetime.now(timezone.utc).isoformat()
 # texto como object com None (null no Spark); evita o tipo "string" do pandas, que o Spark pode recusar
-for col in ["status", "erros", "sinal_apoio", "faixa", "aviso"]:
+for col in ["status", "erros", "sinal_apoio", "faixa", "aviso", "origem"]:
     log[col] = log[col].map(lambda v: None if v is None or (isinstance(v, float) and pd.isna(v)) else str(v))
 spark.createDataFrame(log) \
     .write.mode("append").option("mergeSchema", "true").saveAsTable(config.TABLE_INFERENCE_LOG)

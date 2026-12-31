@@ -35,8 +35,9 @@ não contar duas vezes. Se o recurso não estiver disponível no workspace, o no
 
 **Situação neste workspace (28/12/2026):** a tabela de inferência **não é suportada** na Free Edition
 (`NotFound: Inference table is not currently supported for this endpoint type in this workspace`). Por isso
-as chamadas externas, como as do cliente REST, não chegam ao monitoramento. O log tem só as chamadas
-feitas pelos notebooks, e as verificações de operação e drift do log ficam como `amostra_insuficiente`.
+as chamadas externas, como as do cliente REST, não chegam ao monitoramento. O log tem só as
+demonstrações dos notebooks, que ficam fora dos limites, e as verificações de operação e drift do log ficam
+como `amostra_insuficiente`.
 Em um workspace com o recurso, basta rodar o notebook 03: nenhuma mudança de código.
 
 ## Qualidade dos dados de entrada / drift
@@ -57,6 +58,23 @@ Em um workspace com o recurso, basta rodar o notebook 03: nenhuma mudança de c�
 | % rejeitadas, % sinal "sim", PSI do INDE no log | — | — | amostra insuficiente (< 30) |
 
 Resultado: **monitoramento aprovado**. As verificações do log só passam a valer com uso real do endpoint.
+
+### Execução de 31/12/2026 (v5, calibrada)
+| Verificação | Valor | Limite | Status |
+|---|---|---|---|
+| PR-AUC (ano de origem 2024) | 0,554 | ≥ 0,45 | ok |
+| Recall | 0,733 | ≥ 0,60 | ok |
+| Recall da queda | 0,619 | ≥ 0,50 | ok |
+| Recall da permanência | 1,000 | ≥ 0,90 | ok |
+| Chamadas na janela de 30 dias | 20 (12 pelo endpoint, 8 pelo fallback; todas de demonstração) | — | info |
+| % rejeitadas, % sinal "sim", PSI do INDE no log | — | — | amostra insuficiente (< 30) |
+
+Resultado: **monitoramento aprovado**. Todas as 20 chamadas eram demonstrações do notebook 03, que têm uma
+entrada inválida de propósito em cada quatro (25% de "rejeitadas"). Contá-las faria o monitoramento acusar
+uma falha inexistente assim que passassem de 30. Por isso, a partir desta versão, o notebook 03 grava
+`origem = demonstracao` e o notebook 04 separa essas chamadas (`src.monitoring.split_demo_calls`): elas
+aparecem só como contagem informativa (`chamadas_demonstracao`). Os limites de operação e drift valem só
+para chamadas reais.
 
 ### Situação observada na execução oficial
 - PSI do INDE entre treino (origem 2022–2023) e teste (origem 2024): **0,1075 → atenção**.
