@@ -111,4 +111,4 @@ Credenciais apenas via OAuth / variáveis de ambiente / secrets.
 
 **Grupo:** 20  
 **Data:** 11/2026  
-**Atualizado em:** 28/12/2026
+**Atualizado em:** 31/12/2026

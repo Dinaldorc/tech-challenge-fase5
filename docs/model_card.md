@@ -224,6 +224,13 @@ mais alarmes por acerto. Relatório agregado, sem identificação individual.
   endpoint volta para o champion, a versão recebe as tags `deploy_status=rollback` e `rollback_motivo` e o
   Job falha (notificação). O parâmetro `simular_falha=sim` do Job demonstra esse caminho.
 - **Rollback manual:** notebook 05 (alvo padrão `@anterior`, motivo obrigatório, mesmo smoke test).
+- **Teste do rollback automático (28/12/2026):** Job de treino com `simular_falha = sim`. A nova versão foi
+  servida e passou nas 4 verificações reais do smoke test (versão servida, contrato, entrada válida e
+  inválida); a verificação `falha_simulada` reprovou. O endpoint voltou para a v5, o `@champion` não mudou e
+  o Job falhou com `RuntimeError: Smoke test reprovou a v7 (falha_simulada). Endpoint revertido para v5`.
+  As versões 6 e 7 ficaram registradas com `deploy_status = rollback`: o compute serverless refez a tarefa
+  t03 sozinho (auto-otimização), apesar de `max_retries = 0`. Corrigido com `disable_auto_optimization` no
+  t03 (`src/jobs.py`).
 
 ## Análise de erros: quem permanece e quem cai para Quartzo
 Só avaliação (não muda o gate nem o modelo promovido). Números da execução oficial na Databricks (notebook 02).

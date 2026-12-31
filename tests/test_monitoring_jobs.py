@@ -87,6 +87,7 @@ def test_definicao_dos_jobs():
     assert treino["tasks"][0].notebook_task.notebook_path == \
         "/Users/alguem/tech-challenge-fase5/notebooks/01_data_quality_and_features"
     assert treino["tasks"][2].max_retries == 0  # nova tentativa registraria outra versão
+    assert treino["tasks"][2].disable_auto_optimization is True  # serverless não refaz o t03 sozinho
     assert "schedule" not in treino  # treino é sob demanda
 
     assert monit["schedule"].quartz_cron_expression == "0 0 8 1 * ?"  # dia 1 de cada mês, 8h

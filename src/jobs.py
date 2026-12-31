@@ -57,6 +57,9 @@ def job_definitions(repo_root: str) -> dict[str, dict]:
             depends_on=[jobs.TaskDependency(task_key="t02_treino_e_avaliacao")],
             notebook_task=_notebook(nb, "03_register_and_inference"),
             max_retries=0,  # uma nova tentativa registraria outra versão do modelo
+            # O serverless refaz tarefas que falharam por conta própria ("auto-otimização"), mesmo com
+            # max_retries=0: no teste do rollback (28/12/2026) o t03 rodou 2 vezes e registrou v6 e v7.
+            disable_auto_optimization=True,
             timeout_seconds=5400,
         ),
     ]

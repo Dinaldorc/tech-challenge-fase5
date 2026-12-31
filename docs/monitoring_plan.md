@@ -83,6 +83,7 @@ Resultado: **monitoramento aprovado**. As verificações do log só passam a val
 
 ## Rollback
 - **Automático**, no deploy: smoke test reprovado → endpoint volta para o `@champion`, que não muda.
+  Testado em 28/12/2026 com `simular_falha = sim` (versões 6 e 7 revertidas; endpoint manteve a v5).
 - **Manual**, notebook 05: move `@champion` para `@anterior` (ou uma versão informada), com o mesmo smoke
   test e o motivo registrado nas tags das duas versões. Usado quando o monitoramento mensal ou a equipe
   pedagógica apontar problema no modelo em produção.
