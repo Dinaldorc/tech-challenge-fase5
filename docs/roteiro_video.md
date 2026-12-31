@@ -28,24 +28,21 @@ as cenas (indicado em "Quem fala").
 5. **Zoom do navegador em 125%** e notificações do sistema desligadas.
 6. **Não rodar o Job de treino ao vivo:** ele leva vários minutos. Mostre as execuções já concluídas (é a
    evidência real) e diga isso na fala.
-
----
+7. **Privacidade e evidências reais:** oculte notificações, dados de estudantes e identificadores de conta.
+   Apresente apenas indicadores agregados ou entradas sintéticas. Não repita o deploy para a gravação: use a
+   execução verde de 28/12 às 22h45 e a simulação já registrada.
 
 ## Cenas
 
 ### Cena 1 · Abertura — 0:00 a 0:25 (25s)
 **Tela:** câmera em destaque + slide 1 (capa).
 **Quem fala:** pessoa 1.
-> "Olá, somos o Grupo 20. Na Passos Mágicos, quem já está na Pedra Quartzo, a faixa mais baixa do INDE, a
-> equipe já enxerga. Nosso projeto é sobre os alunos que ninguém está olhando: os que ainda estão bem, mas
-> vão cair. Construímos na Databricks um pipeline que antecipa esse risco, do dado bruto ao modelo em produção."
+> Olá, somos o Grupo 20. Quem pode precisar de apoio amanhã? Para ajudar a Associação Passos Mágicos a responder a essa pergunta, criamos no Databricks um modelo que estima o risco educacional e ajuda a equipe pedagógica a planejar o acompanhamento.
 
 ### Cena 2 · O problema — 0:25 a 0:50 (25s)
 **Tela:** slide 3 (70%).
 **Quem fala:** pessoa 1.
-> "O alvo é estar em Quartzo no ano seguinte, previsto com os indicadores do ano atual. No ano de teste,
-> 63 dos 90 alunos que chegaram a Quartzo vieram de outra pedra, setenta por cento. É aí que o sinal de
-> apoio faz diferença. E é sinal, não decisão: quem decide é a equipe pedagógica."
+> O objetivo é prever, com os indicadores atuais, quem estará na faixa Quartzo no ano seguinte. Essa faixa corresponde a um INDE abaixo de seis. Dos noventa estudantes em Quartzo em 2025, sessenta e três vieram de outras faixas. São setenta por cento.
 
 ### Cena 3 · Pipeline executando — 0:50 a 1:30 (40s)
 **Tela:**
@@ -54,10 +51,7 @@ as cenas (indicado em "Quem fala").
 3. Catalog → `workspace` → `passos_magicos`: mostre as tabelas bronze, silver, gold, data_quality_report.
 
 **Quem fala:** pessoa 2.
-> "O pipeline roda como um Job da Databricks em três tarefas. A primeira leva a base PEDE pelas camadas
-> bronze, silver e gold, com verificações de qualidade; se houver problema grave, o pipeline para. O RA vira
-> hash e o nome é removido. A segunda treina e avalia, e a terceira registra e faz o deploy. Esta é a execução
-> real que colocou a versão 5 em produção."
+> Esta execução colocou a versão cinco em produção. Na primeira tarefa, organizamos a base PEDE nas camadas bronze, silver e gold. Verificamos a qualidade dos dados, removemos nomes e substituímos o registro acadêmico por um hash. A segunda tarefa treina e compara os modelos. A terceira registra a versão aprovada, publica o modelo e testa o endpoint.
 
 ### Cena 4 · Experimentos no MLflow — 1:30 a 2:15 (45s)
 **Tela:**
@@ -66,40 +60,26 @@ as cenas (indicado em "Quem fala").
 3. Corte rápido para o slide 8 (quem permanece × quem cai).
 
 **Quem fala:** pessoa 2.
-> "Cada modelo é um run no MLflow, com parâmetros, métricas e artefatos. Comparamos baselines com
-> candidatos de 19 features, escolhidos só na validação do treino. No teste, o candidato perdeu para a
-> logística que usa só o INDE, e o quality gate, com critérios fixados antes, promoveu o modelo simples.
-> O achado: ele reconhece todos que permanecem em Quartzo e quase todas as quedas da Ágata, mas nenhuma das
-> 20 quedas vindas da Ametista. Esse ponto cego está documentado e monitorado."
+> No MLflow, cada execução registra parâmetros, métricas e artefatos. O candidato com dezenove atributos identificou mais casos, mas ficou abaixo da precisão mínima e perdeu em PR-AUC. A regra alternativa promoveu a regressão logística que usa apenas o INDE. Ela identificou os vinte e sete estudantes que permaneceram em Quartzo e trinta e nove das sessenta e três quedas. Nenhuma das vinte quedas vindas da Ametista gerou alerta. Precisamos investigar essas quedas no próximo ciclo.
 
 ### Cena 5 · Modelo registrado — 2:15 a 2:40 (25s)
 **Tela:** Catalog → Models → `risco_acompanhamento`: versão 5 com `@champion`, versão 4 com `@anterior`.
 Clique na v5 e mostre a assinatura (entrada `inde`) e as tags (`quality_gate`, `deploy_status`).
 
 **Quem fala:** pessoa 3.
-> "O modelo fica no Unity Catalog. A versão 5, com probabilidade calibrada, é a champion; a 4 fica como
-> anterior, pronta para rollback. As tags guardam o run de origem e o resultado do gate e do deploy."
+> O Unity Catalog mostra a versão cinco calibrada como champion e a quatro como anterior. A assinatura exige apenas o INDE. As tags identificam a execução de origem, a aprovação nos critérios de qualidade e o resultado da implantação.
 
 ### Cena 6 · Inferência no endpoint — 2:40 a 3:30 (50s)
 **Tela:**
 1. Serving → `passos-magicos-risco`: estado **Ready**, servindo a versão 5 (com o e-mail coberto).
 2. Terminal: `python scripts/client_rest.py`.
 
-**Saída esperada (v5):**
-```
-Entrada: {"inde": 6.8, ...}
-  Probabilidade estimada: 13% (faixa media)
-  Sinal de apoio: sim (limiar 0.11)
-  Sinal de apoio à investigação pedagógica ...
+**Demonstração ao vivo**
 
-Entrada: {"inde": 42.0, ...}
-  Entrada rejeitada: inde: 42.0 fora da faixa [0.0, 10.0]
-```
+Mostre a probabilidade, a faixa, o sinal e a mensagem de erro para INDE 42. Confirme os valores no ensaio. Se precisar ilustrar a execução anterior, identifique a tela como saída do notebook 03 de 28/12. Ali, INDE 5,4442 produziu 49,12% e sinal positivo. O cliente REST pode usar outras entradas.
+
 **Quem fala:** pessoa 3.
-> "O modelo está publicado num endpoint de Model Serving, e este cliente REST consome a API. Um aluno com
-> INDE 6,8 ainda não está em Quartzo, mas está abaixo do corte que o modelo aprendeu, perto de 6,9: ele é
-> sinalizado na faixa média, com o aviso de que é apoio, não decisão. Uma entrada com INDE 42, impossível, é
-> rejeitada com a mensagem de erro, sem derrubar as outras linhas."
+> O endpoint está pronto e serve a versão cinco. Aqui, o cliente envia os dados e recebe uma estimativa de risco. Quando a probabilidade atinge cerca de onze por cento, o modelo sugere uma revisão pedagógica. Este outro exemplo tem INDE quarenta e dois. Como o índice deve ficar entre zero e dez, o serviço informa o erro nessa linha e devolve as previsões das entradas válidas.
 
 ### Cena 7 · Deploy seguro e rollback — 3:30 a 4:05 (35s)
 **Tela:**
@@ -109,20 +89,15 @@ Entrada: {"inde": 42.0, ...}
 3. Catalog: versões 6 e 7 com `deploy_status: rollback`; a v5 continua `@champion`.
 
 **Quem fala:** pessoa 4.
-> "O deploy é seguro: a nova versão vai primeiro para o endpoint e passa por um smoke test. Só depois recebe o
-> alias champion. Aqui forçamos uma falha com um parâmetro do Job: o teste reprovou, o endpoint voltou
-> sozinho para a versão 5 e o Job falhou para avisar a equipe. A produção não parou."
+> Antes de promover uma versão, o sistema testa o endpoint. Nesta execução, simulamos uma falha na versão sete. O teste reprovou a versão, o sistema restaurou a cinco e manteve o alias champion. O Job aparece em vermelho para que a equipe investigue a ocorrência.
 
 ### Cena 8 · Monitoramento e encerramento — 4:05 a 4:30 (25s)
 **Tela:**
-1. Job `passos_magicos_monitoramento`: agendamento mensal e a última execução verde, com o relatório
-   (desempenho `ok`).
+1. Job `passos_magicos_monitoramento`: agendamento mensal e a execução de 31/12 às 06h34. Mostre os quatro resultados `ok`, as 20 chamadas registradas (todas de demonstração, feitas no notebook 03) e `amostra_insuficiente` para o PSI.
 2. Slide 15 com a câmera em destaque.
 
 **Quem fala:** pessoa 4 e depois o grupo.
-> "Todo mês, outro Job verifica o desempenho por trajetória, as entradas rejeitadas e o drift, e avisa se algum
-> limite for ultrapassado. A última execução aprovou a versão 5. Código, testes e documentação estão no
-> GitHub. O modelo aponta quem pode cair; a equipe decide quem acompanhar. Obrigado!"
+> As quatro métricas históricas atenderam aos limites. As vinte chamadas registradas eram demonstrações e faltaram dados reais para avaliar o drift. O modelo sinaliza riscos. A equipe pedagógica decide como apoiar cada estudante. Obrigado!
 
 ---
 
@@ -139,7 +114,7 @@ Entrada: {"inde": 42.0, ...}
 | 7 · Rollback | 35s | 4:05 |
 | 8 · Monitoramento e encerramento | 25s | 4:30 |
 
-As falas somam cerca de 480 palavras: ritmo calmo para 4min30s, com tempo para as trocas de tela. Se passar de 5 minutos no ensaio, encurte
+As falas somam cerca de 400 palavras: ritmo calmo para 4min30s, com tempo para as trocas de tela. Se passar de 5 minutos no ensaio, encurte
 primeiro a cena 4 (tire o corte para o slide 8) e depois a cena 3 (pule a tela do Catalog).
 
 ## Cobertura das exigências
